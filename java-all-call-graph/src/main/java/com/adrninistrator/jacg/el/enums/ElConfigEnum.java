@@ -3,6 +3,10 @@ package com.adrninistrator.jacg.el.enums;
 import com.adrninistrator.jacg.common.enums.InputDirEnum;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
 import com.adrninistrator.jacg.el.checker.ElChecker4JCCClassReference;
+import com.adrninistrator.jacg.el.checker.ElChecker4JCCEntryClass;
+import com.adrninistrator.jacg.el.checker.ElChecker4JCCFocusClassReference;
+import com.adrninistrator.jacg.el.checker.ElChecker4JCCProjectClassScope;
+import com.adrninistrator.jacg.el.checker.ElChecker4JCCSkipCompiledProjectScope;
 import com.adrninistrator.jacg.el.checker.ElChecker4JarDiff;
 import com.adrninistrator.jacg.el.checker.ElChecker4MethodCall;
 import com.adrninistrator.jacg.el.checker.ElChecker4SpringAOP;
@@ -75,6 +79,59 @@ public enum ElConfigEnum implements ElConfigInterface {
                     CommonElAllowedVariableEnum.EAVE_MC_EE_PACKAGE_NAME,
                     CommonElAllowedVariableEnum.EAVE_MC_EE_SIMPLE_CLASS_NAME
             }, ElChecker4JCCClassReference.class, true, ""),
+    ECE_COMPATIBILITY_CHECK_FOCUS_CLASS_REFERENCE(InputDirEnum.IDE_COMPATIBILITY.getDirName() + "/compatibility_check_focus_class_reference.av",
+            new String[]{"指定Jar兼容性检查时的关注范围表达式，引用方/被引用方任一命中即纳入（优先级P2），未命中则过滤；未配置表达式时代表全部关注"},
+            new ElAllowedVariableInterface[]{
+                    CommonElAllowedVariableEnum.EAVE_MC_ER_CLASS_NAME,
+                    CommonElAllowedVariableEnum.EAVE_MC_ER_PACKAGE_NAME,
+                    CommonElAllowedVariableEnum.EAVE_MC_ER_SIMPLE_CLASS_NAME,
+                    CommonElAllowedVariableEnum.EAVE_MC_EE_CLASS_NAME,
+                    CommonElAllowedVariableEnum.EAVE_MC_EE_PACKAGE_NAME,
+                    CommonElAllowedVariableEnum.EAVE_MC_EE_SIMPLE_CLASS_NAME
+            }, ElChecker4JCCFocusClassReference.class, false, ""),
+    ECE_COMPATIBILITY_CHECK_ENTRY_CLASS(InputDirEnum.IDE_COMPATIBILITY.getDirName() + "/compatibility_check_entry_class.av",
+            new String[]{"指定Jar兼容性检查方法级/字段级结果向上调用链入口类是否满足要求的表达式（如包含关键字），用于确认缺失的方法/字段是否会被调用到",
+                    "表达式执行结果为true代表入口类满足要求（可能会被调用到），结果文件的\"入口类满足要求\"列输出满足/不满足",
+                    "链为空（未追溯到项目类）的记录不执行表达式，列输出链空；未配置表达式时列输出未配置"},
+            new ElAllowedVariableInterface[]{
+                    CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_CLASS_NAME,
+                    CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_PACKAGE_NAME,
+                    CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_SIMPLE_CLASS_NAME
+            }, ElChecker4JCCEntryClass.class, false, ""),
+    ECE_COMPATIBILITY_PROJECT_CLASS_SCOPE(InputDirEnum.IDE_COMPATIBILITY.getDirName() + "/project_class_scope.av",
+            new String[]{"指定项目类范围表达式；表达式结果为true代表项目类，false代表依赖类",
+                    "未配置有效表达式时使用内置结构识别（war/Spring Boot/目录/内嵌 lib/`/lib/`）；留空或仅保留注释均视为未配置",
+                    "表达式非空时完全由表达式决定，不再叠加其他项目类配置"},
+            new ElAllowedVariableInterface[]{
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_JAR_TYPE,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_JAR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_JAR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_DIR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_DIR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_JAR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_JAR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_DIR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_CLASS_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_CLASS_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_PACKAGE_NAME
+            }, ElChecker4JCCProjectClassScope.class, false, ""),
+    ECE_COMPATIBILITY_SKIP_COMPILED_PROJECT_SCOPE(InputDirEnum.IDE_COMPATIBILITY.getDirName() + "/skip_compiled_project_scope.av",
+            new String[]{"指定本次构建中会重新编译的项目类范围表达式；表达式结果为true代表该类作为引用发起方时跳过兼容性检查",
+                    "只跳过该类发起的引用/调用记录，不改变项目类范围，不跳过被引用类的存在性检查",
+                    "留空或仅保留注释均视为未配置（不跳过）"},
+            new ElAllowedVariableInterface[]{
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_JAR_TYPE,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_JAR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_JAR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_DIR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_OUTER_DIR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_JAR_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_JAR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_INNER_DIR_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_CLASS_PATH,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_CLASS_NAME,
+                    ElAllowedVariableEnum.EAVE_JCC_PROJECT_PACKAGE_NAME
+            }, ElChecker4JCCSkipCompiledProjectScope.class, true, ""),
     ;
 
     // 配置文件名称

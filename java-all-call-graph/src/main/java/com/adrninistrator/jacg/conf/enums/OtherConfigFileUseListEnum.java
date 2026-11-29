@@ -83,6 +83,14 @@ public enum OtherConfigFileUseListEnum implements OtherConfigInterface {
                     "(示例) build/jacg_h2db_jdk_compatibility_mode.mv.db",
                     "(示例) D:/jacg_h2db_jdk_compatibility_mode.mv.db"}
             , null),
+    OCFULE_COMPATIBILITY_ORGANIZATION_PACKAGE_PREFIX(InputDirEnum.IDE_COMPATIBILITY.getDirName() + "/organization_package_prefixes.properties",
+            new String[]{"(作用) Jar兼容性检查时，指定组织内部包前缀（每行一个），仅用于“组织内部组件”标签、噪音保护、项目类引用面统计",
+                    "(格式) {包名前缀}（完整包名前缀，如 com.example. 或 com.example）",
+                    "(说明) 类完整类名以任一前缀开头即视为组织内部包；不决定项目类范围（项目类范围由 project_class_scope.av 决定）",
+                    "(说明) 通常只需要配置组织级前缀（如 cn.example），不需要按项目写子包",
+                    "(示例)",
+                    "cn.example"}
+            , null),
     ;
 
     // 参数配置文件名

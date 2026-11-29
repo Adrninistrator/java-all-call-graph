@@ -6,6 +6,7 @@ import com.adrninistrator.jacg.common.enums.DbTableInfoEnum;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
 import com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
+import com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum;
 import com.adrninistrator.jacg.dboper.DbInitializer;
 import com.adrninistrator.jacg.dboper.DbOperWrapper;
 import com.adrninistrator.jacg.dboper.DbOperator;
@@ -19,6 +20,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 
 import java.io.Closeable;
+import java.io.File;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -53,6 +59,9 @@ public abstract class BaseHandler implements Closeable {
     private boolean needCloseDb = false;
 
     private Integer excelWidthPx;
+
+    // 是否将文本结果文件转换为Excel（compat.output.excel，默认true；构造时读取，避免在工作线程重复获取配置）
+    private boolean outputExcel = true;
 
     /**
      * 调用该构造函数时，[会]创建新的数据源，结束前[需要]手动关闭数据库操作对象
@@ -139,6 +148,8 @@ public abstract class BaseHandler implements Closeable {
 
         if (needGenerateExcel()) {
             excelWidthPx = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_TEXT_TO_EXCEL_WIDTH_PX);
+            Boolean outputExcelConfig = configureWrapper.getMainConfig(ConfigCompatKeyEnum.CKE_COMPAT_OUTPUT_EXCEL);
+            outputExcel = outputExcelConfig == null || outputExcelConfig;
         }
     }
 
@@ -290,15 +301,40 @@ public abstract class BaseHandler implements Closeable {
 
     /**
      * 根据文本文件生成Excel文件
+     * 平台默认字符集不是UTF-8时（如中文Windows为GBK），先将UTF-8文件内容转码为平台默认字符集的临时文件再执行转换，
+     * 避免Excel内容中文乱码（java-text-to-excel组件使用FileReader按平台默认字符集读取文件，本项目生成的文本文件固定为UTF-8）
      *
      * @param textFilePath
      * @return
      */
     public boolean textFileToExcel(String textFilePath) {
+        if (!outputExcel) {
+            logger.info("{}，跳过文本文件转Excel {}", ConfigCompatKeyEnum.CKE_COMPAT_OUTPUT_EXCEL.genConfigUsage(), textFilePath);
+            return true;
+        }
         if (excelWidthPx == null) {
             throw new JavaCG2RuntimeException("当前类初始化时未获取生成excel文件宽度像素参数 " + this.getClass().getSimpleName());
         }
-        return new TextToExcelEntry(textFilePath, excelWidthPx, true).convertTextToExcel();
+        if (StandardCharsets.UTF_8.equals(Charset.defaultCharset())) {
+            // 平台默认字符集为UTF-8时直接转换
+            return new TextToExcelEntry(textFilePath, excelWidthPx, true).convertTextToExcel();
+        }
+
+        String tmpFilePath = textFilePath + ".tmp4excel." + System.currentTimeMillis() + "." + Thread.currentThread().getId();
+        try {
+            List<String> lines = Files.readAllLines(Paths.get(textFilePath), StandardCharsets.UTF_8);
+            Files.write(Paths.get(tmpFilePath), lines, Charset.defaultCharset());
+
+            TextToExcelEntry textToExcelEntry = new TextToExcelEntry(tmpFilePath, excelWidthPx, true);
+            // 显式指定输出文件路径，避免使用临时文件名
+            textToExcelEntry.setOutputExcelPath(textFilePath + "_" + System.currentTimeMillis() + ".xlsx");
+            return textToExcelEntry.convertTextToExcel();
+        } catch (Exception e) {
+            logger.error("转换Excel文件时出现异常 {} ", textFilePath, e);
+            return false;
+        } finally {
+            new File(tmpFilePath).delete();
+        }
     }
 
     @Override

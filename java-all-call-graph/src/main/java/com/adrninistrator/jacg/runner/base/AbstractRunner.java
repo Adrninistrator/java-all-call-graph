@@ -424,8 +424,19 @@ public abstract class AbstractRunner extends AbstractExecutor {
 
         Map<String, WriteDbData4JarInfo> rtnMap = new HashMap<>(list.size());
         for (WriteDbData4JarInfo writeDbData4JarInfo : list) {
-            if (!JavaCG2Constants.FILE_KEY_RESULT_DIR.equals(writeDbData4JarInfo.getJarType())) {
+            String jarType = writeDbData4JarInfo.getJarType();
+            if (JavaCG2Constants.FILE_KEY_RESULT_DIR.equals(jarType)) {
                 // 跳过解析结果文件保存目录
+                continue;
+            }
+            if (JavaCG2Constants.FILE_KEY_PARSE_JAR_PATH.equals(jarType)) {
+                /*
+                    解析用的合并jar记录（PJ）与原始jar（J）可能共享同一个 jar_path_hash，且 PJ 的 jar_file_hash 为空；
+                    若直接 put 会覆盖原始记录，导致“jar未变化时跳过写库”永远判定为有变化。
+                    因此 PJ 仅在无其他记录时作为兜底，不覆盖真实输入记录。
+                 */
+                rtnMap.putIfAbsent(writeDbData4JarInfo.getJarPathHash(), writeDbData4JarInfo);
+            } else {
                 rtnMap.put(writeDbData4JarInfo.getJarPathHash(), writeDbData4JarInfo);
             }
         }

@@ -15,8 +15,8 @@ import com.adrninistrator.javacg2.common.enums.JavaCG2OutPutFileTypeEnum;
         readFile = true,
         mainFile = true,
         mainFileTypeEnum = JavaCG2OutPutFileTypeEnum.OPFTE_CLASS_REFERENCE,
-        minColumnNum = 3,
-        maxColumnNum = 3,
+        minColumnNum = 4,
+        maxColumnNum = 4,
         dbTableInfoEnum = DbTableInfoEnum.DTIE_CLASS_REFERENCE
 )
 public class WriteDbHandler4ClassReference extends AbstractWriteDbHandler<WriteDbData4ClassReference> {
@@ -51,12 +51,15 @@ public class WriteDbHandler4ClassReference extends AbstractWriteDbHandler<WriteD
         String simpleClassName = dbOperWrapper.querySimpleClassName(className);
         String referencedSimpleClassName = dbOperWrapper.querySimpleClassName(referenceClassName);
         int jarNum = Integer.parseInt(readLineData());
+        // 引用位置（Jar兼容性检查A2：多个位置以,分隔；旧版文件无本列时为空）
+        String referencePosition = readLineData();
         WriteDbData4ClassReference writeDbData4ClassReference = new WriteDbData4ClassReference();
         writeDbData4ClassReference.setRecordId(genNextRecordId());
         writeDbData4ClassReference.setClassName(className);
         writeDbData4ClassReference.setSimpleClassName(simpleClassName);
         writeDbData4ClassReference.setReferencedClassName(referenceClassName);
         writeDbData4ClassReference.setReferencedSimpleClassName(referencedSimpleClassName);
+        writeDbData4ClassReference.setReferencePosition(referencePosition);
         writeDbData4ClassReference.setJarNum(jarNum);
         return writeDbData4ClassReference;
     }
@@ -69,6 +72,7 @@ public class WriteDbHandler4ClassReference extends AbstractWriteDbHandler<WriteD
                 data.getSimpleClassName(),
                 data.getReferencedClassName(),
                 data.getReferencedSimpleClassName(),
+                data.getReferencePosition(),
                 data.getJarNum()
         };
     }
@@ -78,7 +82,8 @@ public class WriteDbHandler4ClassReference extends AbstractWriteDbHandler<WriteD
         return new String[]{
                 "引用的完整类名",
                 "被引用的完整类名",
-                "类所在的jar文件序号"
+                "类所在的jar文件序号",
+                "引用位置（多个以,分隔：supertype/field_type/method_signature/annotation/method_body）"
         };
     }
 

@@ -6,7 +6,7 @@ apply plugin: 'idea'
 apply from: 'unittest.gradle'
 
 group 'com.github.adrninistrator'
-version = "4.1.2"
+version = "4.2.0"
 def projectName = "java-all-call-graph"
 description = "${projectName}"
 sourceCompatibility = 1.8
@@ -56,7 +56,7 @@ List mysql = ['com.mysql:mysql-connector-j:8.4.0']
 
 List h2database = ["com.h2database:h2:2.2.220"]
 
-List java_callgraph = ['com.github.adrninistrator:java-callgraph2:4.1.0']
+List java_callgraph = ['com.github.adrninistrator:java-callgraph2:4.2.0']
 
 List mybatis_parser = ['com.github.adrninistrator:mybatis-mysql-table-parser:0.1.1']
 
@@ -118,9 +118,12 @@ dependencies {
     api druid, mysql, h2database, java_callgraph, mybatis_parser, java_text_to_excel, jackson, jdom, spring_jdbc, spring
     compileOnly spring_data_neo4j
     testImplementation log4j, disruptor, junit, spring_for_test, javax_inject, spring_test, servlet, commons_bean_utils, spring_data_neo4j, lombok, commons_chain, mybatis, pg
+    // JSR-305注解（FindBugs等测试代码引用的javax.annotation.meta.When）
+    testImplementation 'com.google.code.findbugs:jsr305:3.0.2'
     annotationProcessor 'org.projectlombok:lombok:1.18.24'
     testAnnotationProcessor 'org.projectlombok:lombok:1.18.24'
 }
+
 
 compileJava.options.compilerArgs << "-Xlint:unchecked" << "-Xlint:deprecation"
 
@@ -245,6 +248,7 @@ idea {
         excludeDirs += file('.idea')
         excludeDirs += file('_jacg_o_ee')
         excludeDirs += file('_jacg_o_er')
+        excludeDirs += file('_jacg_o_jcc')
         excludeDirs += file('_jacg_jar_compatibility')
         excludeDirs += file('gradle')
         excludeDirs += file("${jar_output_dir}")

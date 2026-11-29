@@ -405,13 +405,14 @@ public class FieldInfoHandler extends BaseHandler {
         argList.add(fieldInSimpleClassName);
         SqlKeyEnum sqlKeyEnum;
         if (startRecordId == null) {
-            // 首次查询
+            // 首次查询（按record_id排序，配合(field_in_simple_class_name, record_id)复合索引避免每页重扫）
             sqlKeyEnum = SqlKeyEnum.FUO_QUERY_ALL_FIRST;
             sql = dbOperWrapper.getCachedSql(sqlKeyEnum);
             if (sql == null) {
                 sql = "select " + JACGSqlUtil.getTableAllColumns(DbTableInfoEnum.DTIE_FIELD_USAGE_OTHER) +
                         " from " + DbTableInfoEnum.DTIE_FIELD_USAGE_OTHER.getTableName() +
                         " where " + DC.FUO_FIELD_IN_SIMPLE_CLASS_NAME + " = ?" +
+                        " order by " + DC.FUO_RECORD_ID +
                         " limit ?";
                 sql = dbOperWrapper.cacheSql(sqlKeyEnum, sql);
             }
@@ -424,6 +425,7 @@ public class FieldInfoHandler extends BaseHandler {
                         " from " + DbTableInfoEnum.DTIE_FIELD_USAGE_OTHER.getTableName() +
                         " where " + DC.FUO_FIELD_IN_SIMPLE_CLASS_NAME + " = ?" +
                         " and " + DC.FUO_RECORD_ID + " > ?" +
+                        " order by " + DC.FUO_RECORD_ID +
                         " limit ?";
                 sql = dbOperWrapper.cacheSql(sqlKeyEnum, sql);
             }

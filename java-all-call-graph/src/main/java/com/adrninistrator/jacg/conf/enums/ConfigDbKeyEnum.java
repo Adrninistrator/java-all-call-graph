@@ -13,6 +13,11 @@ import com.mysql.cj.jdbc.Driver;
 public enum ConfigDbKeyEnum implements MainConfigInterface {
     CDKE_DB_USE_H2("db.use.h2", new String[]{"是否使用H2数据库，true: 使用，false: 不使用"},
             Boolean.class, true, Boolean.TRUE.toString()),
+    CDKE_DB_H2_COMPACT("db.h2.compact",
+            new String[]{"使用H2数据库时，写库完毕数据库关闭后是否在后台线程异步执行文件收缩（SHUTDOWN COMPACT）",
+                    "H2写入过程产生的空闲页不会即时回收，大批量写库后文件体积可达实际数据数倍（实测收缩后-87%），异步收缩不增加写库耗时",
+                    "仅对执行过写操作、非只读、文件大于阈值的H2文件库生效"},
+            Boolean.class, true, Boolean.TRUE.toString()),
     CDKE_DB_H2_FILE_PATH("db.h2.file.path", new String[]{"H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.mv.db”支持指定，也支持不指定",
             "需要使用绝对路径或相对路径。若指定为相对路径，则需要以 ./ 开头，为相对当前运行的Java应用根目录的相对路径",
             "示例：D:/build/jacg_h2db.mv.db",

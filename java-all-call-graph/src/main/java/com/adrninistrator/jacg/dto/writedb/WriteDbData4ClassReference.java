@@ -14,7 +14,17 @@ public class WriteDbData4ClassReference implements BaseWriteDbData {
     private String simpleClassName;
     private String referencedClassName;
     private String referencedSimpleClassName;
+    // 引用位置（Jar兼容性检查A2：多个位置以,分隔，supertype/field_type/method_signature/annotation/method_body）
+    private String referencePosition;
     private int jarNum;
+
+    public String getReferencePosition() {
+        return referencePosition;
+    }
+
+    public void setReferencePosition(String referencePosition) {
+        this.referencePosition = referencePosition;
+    }
 
     public int getRecordId() {
         return recordId;

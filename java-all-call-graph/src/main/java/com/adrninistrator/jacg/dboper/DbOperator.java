@@ -63,6 +63,9 @@ public class DbOperator implements AutoCloseable {
 
     private boolean closed = false;
 
+    // 当前对象是否执行过写操作（用于判断关闭后是否需要调度H2异步收缩）
+    private boolean written = false;
+
     DbOperator(DbConfInfo dbConfInfo, String initDbOperSimpleCLassNameAndHash) {
         this.dbConfInfo = dbConfInfo;
         // 处理引用当前对象的信息
@@ -115,6 +118,8 @@ public class DbOperator implements AutoCloseable {
     }
 
     private void initH2Db() {
+        // 打开数据库前处理H2异步收缩的协调（取消已调度的收缩/等待正在执行的收缩完成）
+        H2DbCompactManager.beforeOpen(dbConfInfo.getDbH2FilePath());
         dataSource.setDriverClassName("org.h2.Driver");
         StringBuilder stringBuilder = new StringBuilder();
         stringBuilder.append(JACGConstants.H2_PROTOCOL)
@@ -184,12 +189,30 @@ public class DbOperator implements AutoCloseable {
                         StringUtils.join(releaseCLassNameAndHashList, "\n"));
                 dataSource.close();
                 closed = true;
+                handleH2CompactOnClose();
                 return;
             }
             logger.info("[{}] 暂不关闭数据源，当前类被引用次数为 {} ，调用当前方法的对象为: {}", objSeq, referenceCounter.getCount(), closeDbOperSimpleCLassNameAndHash);
             return;
         }
         logger.info("[{}] 数据源已被关闭，不需要再关闭，调用当前方法的对象为: {}", objSeq, JACGUtil.getObjSimpleClassNameAndHash(callerObject));
+    }
+
+    /*
+        数据源真关闭后处理H2异步收缩
+        仅对满足以下条件的H2文件库调度收缩：非只读、执行过写操作、配置开关开启
+        收缩由后台线程异步执行，不增加当前流程耗时（数据库被重新打开时会自动取消/等待，见H2DbCompactManager）
+     */
+    private void handleH2CompactOnClose() {
+        if (!dbConfInfo.isUseH2Db()) {
+            return;
+        }
+        // 维护打开计数（与beforeOpen对称）
+        H2DbCompactManager.afterClose(dbConfInfo.getDbH2FilePath());
+        if (dbConfInfo.isH2DbReadOnly() || !written || !dbConfInfo.isH2Compact()) {
+            return;
+        }
+        H2DbCompactManager.scheduleCompact(dbConfInfo.getDbH2FilePath());
     }
 
     /**
@@ -311,6 +334,7 @@ public class DbOperator implements AutoCloseable {
      * @return
      */
     public boolean executeDDLSql(String sql) {
+        written = true;
         try {
             jdbcTemplate.execute(sql);
             return true;
@@ -328,6 +352,7 @@ public class DbOperator implements AutoCloseable {
      * @return
      */
     public Integer update(String sql, Object... arguments) {
+        written = true;
         try {
             return jdbcTemplate.update(sql, arguments);
         } catch (Exception e) {
@@ -346,6 +371,7 @@ public class DbOperator implements AutoCloseable {
      * @return
      */
     public boolean batchInsert(String sql, List<Object[]> argumentList) {
+        written = true;
         try {
             jdbcTemplate.batchUpdate(sql, argumentList);
             return true;
@@ -370,6 +396,7 @@ public class DbOperator implements AutoCloseable {
      * @return
      */
     public boolean insert(String sql, Object... arguments) {
+        written = true;
         try {
             jdbcTemplate.update(sql, arguments);
             return true;

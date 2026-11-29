@@ -10,6 +10,7 @@ import com.adrninistrator.jacg.dboper.DbOperWrapper;
 import com.adrninistrator.jacg.dto.annotation.AnnotationAttributeInfo;
 import com.adrninistrator.jacg.dto.annotation.AnnotationWithAttributeInfo;
 import com.adrninistrator.jacg.dto.annotation.BaseAnnotationAttribute;
+import com.adrninistrator.jacg.dto.annotation.ListStringAnnotationAttribute;
 import com.adrninistrator.jacg.dto.annotation.OuterClassWithAnnotation;
 import com.adrninistrator.jacg.dto.annotation.StringAnnotationAttribute;
 import com.adrninistrator.jacg.dto.annotation.SuperClassWithAnnotation;
@@ -23,6 +24,7 @@ import com.adrninistrator.jacg.handler.classes.ClassInfoHandler;
 import com.adrninistrator.jacg.handler.extendsimpl.JACGExtendsImplHandler;
 import com.adrninistrator.jacg.util.JACGClassMethodUtil;
 import com.adrninistrator.jacg.util.JACGSqlUtil;
+import com.adrninistrator.javacg2.common.JavaCG2Constants;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -33,6 +35,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author adrninistrator
@@ -41,6 +44,10 @@ import java.util.Map;
  */
 public class AnnotationHandler extends BaseHandler {
     private static final Logger logger = LoggerFactory.getLogger(AnnotationHandler.class);
+
+    // 按方法HASH缓存已查询的方法注解信息（含空结果，生成方法完整调用链时同一方法的注解会被每行重复查询）
+    // 缓存的Map仅被只读使用（遍历与get），可跨线程共享
+    private final Map<String, Map<String, Map<String, BaseAnnotationAttribute>>> annotationMap4MethodCache = new ConcurrentHashMap<>();
 
     public static final String ANNOTATION_ATTRIBUTE_COLUMNS = JACGSqlUtil.joinColumns(DC.COMMON_ANNOTATION_ATTRIBUTE_NAME, DC.COMMON_ANNOTATION_ATTRIBUTE_TYPE,
             DC.COMMON_ANNOTATION_ATTRIBUTE_VALUE);
@@ -240,6 +247,58 @@ public class AnnotationHandler extends BaseHandler {
     }
 
     /**
+     * 查询指定的类（含其外部类）上@ConditionalOnClass注解的属性值，拼接为字符串
+     * （从 BaseCompatibilityCheckHandler 移入的公用守护判定逻辑，供兼容性分析与取证查询复用）
+     *
+     * @param className 完整类名
+     * @return 注解属性值拼接的字符串（逗号分隔），无注解时返回空字符串
+     */
+    public String queryConditionalOnClassValueStr(String className) {
+        List<String> valueList = queryConditionalOnClassValueList(className);
+        if (JavaCG2Util.isCollectionEmpty(valueList)) {
+            return "";
+        }
+        return StringUtils.join(valueList, JavaCG2Constants.FLAG_COMMA);
+    }
+
+    /**
+     * 查询指定的类（含其外部类）上@ConditionalOnClass注解的属性值列表
+     *
+     * @param className 完整类名
+     * @return 注解属性值列表
+     */
+    public List<String> queryConditionalOnClassValueList(String className) {
+        List<String> valueList = new ArrayList<>();
+        // 查询指定类上的注解
+        Map<String, BaseAnnotationAttribute> currentAnnotationAttributeMap = queryAnnotationAttributes4Class(className,
+                JACGCommonNameConstants.SPRING_BOOT_CONDITIONAL_ON_CLASS);
+        handleConditionalOnClassValue(valueList, currentAnnotationAttributeMap);
+
+        // 查询指定类的外部类上的注解
+        List<OuterClassWithAnnotation> annotationAttributeList = queryOuterClassesInfo(className, JACGCommonNameConstants.SPRING_BOOT_CONDITIONAL_ON_CLASS);
+        for (OuterClassWithAnnotation outerClassWithAnnotation : annotationAttributeList) {
+            handleConditionalOnClassValue(valueList, outerClassWithAnnotation.getAnnotationAttributeMap());
+        }
+        return valueList;
+    }
+
+    private void handleConditionalOnClassValue(List<String> valueList, Map<String, BaseAnnotationAttribute> annotationAttributeMap) {
+        if (annotationAttributeMap == null) {
+            return;
+        }
+        BaseAnnotationAttribute annotationAttributeValue = annotationAttributeMap.get(JACGCommonNameConstants.ANNOTATION_ATTRIBUTE_NAME_VALUE);
+        if (annotationAttributeValue instanceof ListStringAnnotationAttribute) {
+            ListStringAnnotationAttribute listStringAnnotationAttributeValue = (ListStringAnnotationAttribute) annotationAttributeValue;
+            valueList.addAll(listStringAnnotationAttributeValue.getAttributeList());
+        }
+        BaseAnnotationAttribute annotationAttributeName = annotationAttributeMap.get(JACGCommonNameConstants.ANNOTATION_ATTRIBUTE_NAME_NAME);
+        if (annotationAttributeName instanceof ListStringAnnotationAttribute) {
+            ListStringAnnotationAttribute listStringAnnotationAttributeName = (ListStringAnnotationAttribute) annotationAttributeName;
+            valueList.addAll(listStringAnnotationAttributeName.getAttributeList());
+        }
+    }
+
+    /**
      * 根据完整类名获取对应的注解信息，Map格式
      *
      * @param className 完整类名
@@ -311,6 +370,7 @@ public class AnnotationHandler extends BaseHandler {
 
     /**
      * 根据完整方法与返回类型获取对应的方法的注解信息，Map格式
+     * 生成方法完整调用链时每行输出都会调用本方法，且同一方法的注解信息不变，这里使用缓存避免重复查询数据库
      *
      * @param fullMethod 完整方法
      * @param returnType 方法返回类型
@@ -323,6 +383,11 @@ public class AnnotationHandler extends BaseHandler {
                 value   Map<String, BaseAnnotationAttribute> key：注解属性名称，value：注解属性
          */
         String methodHash = JACGClassMethodUtil.genMethodHashWithLen(fullMethod, returnType);
+        // 优先从缓存获取（含"已查询且无注解"的空结果标记，避免对无注解方法重复查询）
+        Map<String, Map<String, BaseAnnotationAttribute>> cachedAnnotationMap = annotationMap4MethodCache.get(methodHash);
+        if (cachedAnnotationMap != null) {
+            return cachedAnnotationMap;
+        }
         logger.debug("从数据库查询方法注解信息 {} {} {}", fullMethod, returnType, methodHash);
         // 查询有方法的注解信息
         SqlKeyEnum sqlKeyEnum = SqlKeyEnum.MA_QUERY_ANNOTATION_BY_METHOD_HASH;
@@ -335,7 +400,10 @@ public class AnnotationHandler extends BaseHandler {
         }
         List<AnnotationWithAttributeInfo> annotationList = dbOperator.queryList(sql, AnnotationWithAttributeInfo.class, methodHash);
         // 根据从数据库的查询结果生成注解对应的Map信息
-        return genAnnotationMapFromQueryResult(annotationList);
+        Map<String, Map<String, BaseAnnotationAttribute>> annotationMap = genAnnotationMapFromQueryResult(annotationList);
+        // 查询结果写入缓存（返回的Map为只读使用，可跨线程共享；空结果同样缓存，避免重复查询）
+        annotationMap4MethodCache.put(methodHash, annotationMap);
+        return annotationMap;
     }
 
     /**

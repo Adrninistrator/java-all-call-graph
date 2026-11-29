@@ -10,9 +10,7 @@
 
 - 参数说明
 
-```
 是否需要分析dto的字段之间通过get/set方法的关联关系，仅当parse.method.call.type.value参数为true时才可以生效
-```
 
 |描述|内容|
 |---|---|
@@ -43,9 +41,7 @@
 
 - 参数说明
 
-```
 是否开启表达式执行调试模式，若开启会在应用日志中输出表达式执行时的详细信息
-```
 
 |描述|内容|
 |---|---|
@@ -59,9 +55,7 @@
 
 - 参数说明
 
-```
 EL表达式忽略数据文件的最大行数，默认10万行
-```
 
 |描述|内容|
 |---|---|
@@ -75,9 +69,7 @@ EL表达式忽略数据文件的最大行数，默认10万行
 
 - 参数说明
 
-```
 处理类的方法前是否需要先解析构造函数以获取非静态字段可能的类型，仅当parse.method.call.type.value参数为true时才可以生效
-```
 
 |描述|内容|
 |---|---|
@@ -150,9 +142,10 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 - 参数说明
 
 ```
-指定用于解析 .jmod 文件的jmod程序完整路径
-假如指定的 .jmod 文件在JDK的jmods目录中，可找到bin目录的jmod程序，则当前参数可省略
-假如无法找到JDK bin目录的jmod程序，则当前参数不能省略
+指定用于解析 .jmod 文件的jmod程序完整路径（仅在Java方式处理失败需要回退时使用）
+解析 .jmod 文件时，优先使用Java代码直接读取并合并（不调用该程序，速度更快）；仅当Java方式出现异常时，回退到使用该jmod程序按原有方式解压
+Java方式不依赖当前参数；回退方式下，假如指定的 .jmod 文件在JDK的jmods目录中，可找到bin目录的jmod程序，则当前参数可省略
+回退方式下，假如无法找到JDK bin目录的jmod程序，则当前参数不能省略
 ```
 
 |描述|内容|
@@ -167,9 +160,7 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 
 - 参数说明
 
-```
 是否在输出目录生成记录方法分析耗时的文件
-```
 
 |描述|内容|
 |---|---|
@@ -183,9 +174,7 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 
 - 参数说明
 
-```
 在合并需要解析的jar文件时，是否合并出一个单独的fat jar。仅包含.class文件，且所有的jar文件都合并到从根目录开始
-```
 
 |描述|内容|
 |---|---|
@@ -199,9 +188,7 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 
 - 参数说明
 
-```
 指定生成文件后缀名，需要以“.”开头
-```
 
 |描述|内容|
 |---|---|
@@ -234,9 +221,7 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 
 - 参数说明
 
-```
 是否使用Jar兼容性检查模式，仅解析类、方法、字段、类的注解等基础信息
-```
 
 |描述|内容|
 |---|---|
@@ -268,9 +253,7 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 
 - 参数说明
 
-```
 是否仅解析类及类的注解信息，比 parse.jar.compatibility.mode 优先级高
-```
 
 |描述|内容|
 |---|---|
@@ -279,6 +262,27 @@ raw_actual: 记录两条方法调用关系，被调用类型分别使用：原�
 |当前使用参数值|false|
 |参数默认值|false|
 |参数枚举名|CKE_PARSE_ONLY_CLASS_MODE|
+
+#### 1.1.1.17. parse.thread.num
+
+- 参数说明
+
+```
+解析jar包中的文件（正式处理阶段）使用的并行线程数量
+默认值0，代表自动设置（取 min(4, 机器逻辑CPU数量)）；1 代表使用串行解析，处理行为与历史版本一致；大于1时使用指定的线程数量
+多线程并行解析生成文件的内容与串行解析一致
+建议值：0（自动）或 4（12逻辑CPU环境实测4线程效果优于8线程，可结合机器CPU核心数与解析输入大小调整，不建议大于机器逻辑CPU数量）
+解析输入较小（数千个类以下）时可设置为1，避免并行固定开销；JVM堆内存较小时并行解析的加速效果会降低
+使用并行解析时：已注册方法调用处理扩展类时会自动回退串行解析；方法注解解析、注解属性格式化、Spring XML解析扩展类的相关方法会在分片解析线程中被并发调用，需要保证线程安全（建议无实例可变状态、仅依赖入参的实现天然线程安全）
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Integer|
+|参数值是否必填|否|
+|当前使用参数值|0|
+|参数默认值|0|
+|参数枚举名|CKE_PARSE_THREAD_NUM|
 
 ### 1.1.2. 使用的不区分顺序的其他配置参数
 
@@ -290,17 +294,14 @@ JavaCG2OtherConfigFileUseSetEnum.OCFUSE_FR_EQ_CONVERSION_METHOD
 
 - 参数说明
 
+```
 (作用) 在分析dto的字段之间通过get/set方法的关联关系时使用，指定方法返回值与被调用对象或参数认为是等值转换的方法（每行代表一条记录，支持多行）
-
 (内容) key指定对应的方法，包含{完整类名}:{方法名}
-
 (内容) value指定与方法返回值等值的被调用对象（使用0表示）或方法参数（从1开始）序号
-
 (格式) {完整类名}:{方法名}={被调用对象或方法参数序号}
-
 (示例) java.lang.Boolean:<init>=1
-
 (示例) java.lang.Boolean:valueOf=1
+```
 
 - 当前使用参数值
 
@@ -361,17 +362,14 @@ JavaCG2OtherConfigFileUseListEnum.OCFULE_JAR_DIR
 
 - 参数说明
 
+```
 (作用) 指定需要解析的jar、war、jmod文件路径，或保存class、jar、war、jmod文件的目录路径（每行代表一条记录，支持多行）
-
 (格式) 路径中的分隔符支持使用/或\，目录最后指定或不指定分隔符均可
-
 (示例) build/
-
 (示例) build/test.jar
-
 (示例) D:/test/build/test.jar
-
 (示例) jdk-21.0.4+7/jmods/java.base.jmod
+```
 
 - 当前使用参数值
 
@@ -402,7 +400,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_JAR_IN_DIR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.2. _javacg2_merge_file_switch/ignore_war_in_dir.av
@@ -426,7 +423,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_WAR_IN_DIR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.3. _javacg2_merge_file_switch/ignore_class_in_dir.av
@@ -450,7 +446,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_CLASS_IN_DIR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.4. _javacg2_merge_file_switch/ignore_other_in_dir.av
@@ -475,7 +470,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_OTHER_IN_DIR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.5. _javacg2_merge_file_switch/ignore_jar_in_jar_war.av
@@ -499,7 +493,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_JAR_IN_JAR_WAR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.6. _javacg2_merge_file_switch/ignore_class_in_jar_war.av
@@ -524,7 +517,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_CLASS_IN_JAR_WAR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.7. _javacg2_merge_file_switch/ignore_other_in_jar_war.av
@@ -549,7 +541,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_OTHER_IN_JAR_WAR
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.8. _javacg2_merge_file_switch/ignore_jar_war_by_class_dir_prefix.av
@@ -560,19 +551,15 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_JAR_WAR_BY_CLASS_DIR_PREFIX
 
 - 参数说明
 
+```
 通过class文件对应指定层级的目录路径判断是否跳过合并当前jar、war文件
-
 相当于通过jar、war文件中类的包名控制是否跳过合并当前jar、war文件
-
 以下参数为jar、war文件中的class文件对应指定层级的目录路径集合。在表达式中可通过"include"方法判断集合中是否包含指定元素
-
 集合中的元素类型为字符串，以/作为分隔符，不会以分隔符开头或结尾
-
 例如jar文件中有a1/c1.class、a2/b2/c2.class，则该jar文件中的class文件目录1级路径有a1、a2，2级路径有a2/b2，没有层级大于2级的路径
-
 在使用以下 class_dir_prefix_level_ 参数时，需要以 class_dir_prefix_level_ 开头，后续通过数字指定class文件路径层级
-
 例如 class_dir_prefix_level_3 代表第3级class文件路径集合
+```
 
 - 允许使用的变量
 
@@ -583,7 +570,6 @@ JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_JAR_WAR_BY_CLASS_DIR_PREFIX
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.9. _javacg2_parse_class_method_switch/parse_ignore_class.av
@@ -607,7 +593,6 @@ JavaCG2ElConfigEnum.ECE_PARSE_IGNORE_CLASS
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.10. _javacg2_parse_class_method_switch/parse_ignore_method.av
@@ -668,7 +653,6 @@ JavaCG2ElConfigEnum.ECE_PARSE_IGNORE_METHOD_CALL
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.12. _javacg2_parse_method_call_switch/parse_ignore_method_call_type_value_caller.av
@@ -695,7 +679,6 @@ JavaCG2ElConfigEnum.ECE_PARSE_IGNORE_METHOD_CALL_TYPE_VALUE_CALLER
 - 当前使用参数值
 
 ```
-
 ```
 
 #### 1.1.4.13. _javacg2_handle_xml_switch/handle_ignore_spring_bean_in_xml.av
@@ -719,7 +702,6 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 - 当前使用参数值
 
 ```
-
 ```
 
 ## 1.2. 使用 java-all-call-graph 的配置参数
@@ -734,25 +716,24 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 
 ```
 当前应用的调用关系写入数据库里的表名后缀
-使用 H2 数据库时，固定为“jacg”
-不能使用-作为分隔符，可使用_
+留空时使用固定表名 jacg_关键字（无后缀，便于跨项目复用与AI查询）
+非空时表名形如 jacg_关键字_app.name（用于多项目共享同一数据库时区分表名）
+不能包含字符-，可使用_
 ```
 
 |描述|内容|
 |---|---|
 |参数类型|String|
-|参数值是否必填|是|
+|参数值是否必填|否|
 |当前使用参数值|test_rbc|
-|参数默认值|jacg|
+|参数默认值||
 |参数枚举名|CKE_APP_NAME|
 
 #### 1.2.1.2. db.insert.batch.size
 
 - 参数说明
 
-```
 批量写入数据库时每次插入的数量
-```
 
 |描述|内容|
 |---|---|
@@ -766,9 +747,7 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 
 - 参数说明
 
-```
 在插入数据库表前，对表执行的清理操作 true: DROP，false: TRUNCATE
-```
 
 |描述|内容|
 |---|---|
@@ -782,9 +761,7 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 
 - 参数说明
 
-```
 解析指定的jar文件时，是否需要对Spring AOP相关信息进行解析
-```
 
 |描述|内容|
 |---|---|
@@ -794,13 +771,28 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 |参数默认值|false|
 |参数枚举名|CKE_PARSE_SPRING_AOP_INFO|
 
-#### 1.2.1.5. skip.write.db.when.jar.not.modified
+#### 1.2.1.5. parse.thread.num
 
 - 参数说明
 
 ```
-需要解析的jar文件没有变化时是否跳过写数据库操作，true：跳过，false：不跳过
+javacg2并行解析线程数（透传至java-callgraph2的parse.thread.num，默认1=串行；建议4）
+大于1时方法内部处理顺序保持不变，生成文件内容与串行一致；jacg默认注册的扩展类已核对满足并行安全
 ```
+
+|描述|内容|
+|---|---|
+|参数类型|Integer|
+|参数值是否必填|否|
+|当前使用参数值|1|
+|参数默认值|1|
+|参数枚举名|CKE_PARSE_THREAD_NUM|
+
+#### 1.2.1.6. skip.write.db.when.jar.not.modified
+
+- 参数说明
+
+需要解析的jar文件没有变化时是否跳过写数据库操作，true：跳过，false：不跳过
 
 |描述|内容|
 |---|---|
@@ -810,7 +802,7 @@ JavaCG2ElConfigEnum.ECE_HANDLE_IGNORE_SPRING_BEAN_IN_XML
 |参数默认值|false|
 |参数枚举名|CKE_SKIP_WRITE_DB_WHEN_JAR_NOT_MODIFIED|
 
-#### 1.2.1.6. thread.num
+#### 1.2.1.7. thread.num
 
 - 参数说明
 
@@ -847,7 +839,25 @@ PostgreSQL 使用 org.postgresql.Driver
 |参数默认值|com.mysql.cj.jdbc.Driver|
 |参数枚举名|CDKE_DB_DRIVER_NAME|
 
-#### 1.2.2.2. db.h2.file.path
+#### 1.2.2.2. db.h2.compact
+
+- 参数说明
+
+```
+使用H2数据库时，写库完毕数据库关闭后是否在后台线程异步执行文件收缩（SHUTDOWN COMPACT）
+H2写入过程产生的空闲页不会即时回收，大批量写库后文件体积可达实际数据数倍（实测收缩后-87%），异步收缩不增加写库耗时
+仅对执行过写操作、非只读、文件大于阈值的H2文件库生效
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|是|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CDKE_DB_H2_COMPACT|
+
+#### 1.2.2.3. db.h2.file.path
 
 - 参数说明
 
@@ -868,13 +878,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|./build/jacg_h2db|
 |参数枚举名|CDKE_DB_H2_FILE_PATH|
 
-#### 1.2.2.3. db.password
+#### 1.2.2.4. db.password
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），密码
-```
 
 |描述|内容|
 |---|---|
@@ -884,13 +892,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_PASSWORD|
 
-#### 1.2.2.4. db.table.suffix
+#### 1.2.2.5. db.table.suffix
 
 - 参数说明
 
-```
 数据库表后缀，默认使用空不需要指定
-```
 
 |描述|内容|
 |---|---|
@@ -900,7 +906,7 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_TABLE_SUFFIX|
 
-#### 1.2.2.5. db.url
+#### 1.2.2.6. db.url
 
 - 参数说明
 
@@ -919,13 +925,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|jdbc:mysql://x.x.x.x:3306/database?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true|
 |参数枚举名|CDKE_DB_URL|
 
-#### 1.2.2.6. db.use.h2
+#### 1.2.2.7. db.use.h2
 
 - 参数说明
 
-```
 是否使用H2数据库，true: 使用，false: 不使用
-```
 
 |描述|内容|
 |---|---|
@@ -935,13 +939,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|true|
 |参数枚举名|CDKE_DB_USE_H2|
 
-#### 1.2.2.7. db.username
+#### 1.2.2.8. db.username
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），用户名
-```
 
 |描述|内容|
 |---|---|
@@ -951,13 +953,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_USERNAME|
 
-#### 1.2.2.8. slow.query.row.num
+#### 1.2.2.9. slow.query.row.num
 
 - 参数说明
 
-```
 数据库慢查询监控，查询结果数量阈值，查询结果数量大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -967,13 +967,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|5000|
 |参数枚举名|CDKE_SLOW_QUERY_ROW_NUM|
 
-#### 1.2.2.9. slow.query.switch
+#### 1.2.2.10. slow.query.switch
 
 - 参数说明
 
-```
 数据库慢查询监控开关，若开启，会在应用日志中打印慢查询相关信息，可搜索“出现慢查询”
-```
 
 |描述|内容|
 |---|---|
@@ -983,13 +981,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|true|
 |参数枚举名|CDKE_SLOW_QUERY_SWITCH|
 
-#### 1.2.2.10. slow.query.time
+#### 1.2.2.11. slow.query.time
 
 - 参数说明
 
-```
 数据库慢查询监控，时间阈值，单位为毫秒，查询耗时大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -1013,9 +1009,10 @@ OtherConfigFileUseListEnum.OCFULE_EXTENSIONS_CODE_PARSER
 
 - 参数说明
 
+```
 定义用于对代码进行解析的扩展类完整类名（每行指定一项配置，可指定多行）
-
 需要是 com.adrninistrator.javacg2.extensions.codeparser.CodeParserInterface 接口的实现类
+```
 
 - 当前使用参数值
 
@@ -1030,9 +1027,10 @@ OtherConfigFileUseListEnum.OCFULE_EXTENSIONS_MANUAL_ADD_METHOD_CALL1
 
 - 参数说明
 
+```
 在此定义人工添加方法调用关系的扩展类完整类名，处理特定的子类与实现类（每行指定一项配置，可指定多行）
-
 需要是 com.adrninistrator.jacg.extensions.manualaddmethodcall.AbstractManualAddMethodCall1 类的子类
+```
 
 - 当前使用参数值
 
@@ -1047,9 +1045,10 @@ OtherConfigFileUseListEnum.OCFULE_EXTENSIONS_JAVACG2_METHOD_CALL
 
 - 参数说明
 
+```
 java-callgraph2 组件在处理方法调用时的扩展类（每行指定一项配置，可指定多行）
-
 需要是 com.adrninistrator.javacg2.extensions.methodcall.JavaCG2MethodCallExtensionInterface 接口的实现类
+```
 
 - 当前使用参数值
 
@@ -1064,9 +1063,10 @@ OtherConfigFileUseListEnum.OCFULE_EXTENSIONS_JACG_METHOD_CALL
 
 - 参数说明
 
+```
 java-all-call-graph 组件在处理方法调用时的扩展类（每行指定一项配置，可指定多行）
-
 需要是 com.adrninistrator.jacg.extensions.methodcall.AbstractJACGMethodCallExtension 类的子类
+```
 
 - 当前使用参数值
 

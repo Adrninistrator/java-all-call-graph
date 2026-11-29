@@ -9,6 +9,8 @@ import com.adrninistrator.javacg2.common.enums.JavaCG2OutPutFileTypeEnum;
 import com.adrninistrator.javacg2.util.JavaCG2ByteCodeUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 
+import java.util.Set;
+
 /**
  * @author adrninistrator
  * @date 2022/11/16
@@ -24,8 +26,18 @@ import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 )
 public class WriteDbHandler4MethodInfo extends AbstractWriteDbHandler<WriteDbData4MethodInfo> {
 
+    // 可选的类名过滤（null=不过滤）；用于 class-only 模式只补写重复同名类的方法
+    private Set<String> classNameFilter;
+
     public WriteDbHandler4MethodInfo(WriteDbResult writeDbResult) {
         super(writeDbResult);
+    }
+
+    /**
+     * 设置类名过滤（完整类名），仅写入集合中的类；null=不过滤
+     */
+    public void setClassNameFilter(Set<String> classNameFilter) {
+        this.classNameFilter = classNameFilter;
     }
 
     @Override
@@ -33,6 +45,10 @@ public class WriteDbHandler4MethodInfo extends AbstractWriteDbHandler<WriteDbDat
         String fullMethod = readLineData();
         String accessFlags = readLineData();
         String className = JavaCG2ClassMethodUtil.getClassNameFromMethod(fullMethod);
+        if (classNameFilter != null && !classNameFilter.contains(className)) {
+            // 不在过滤范围内，返回 null 跳过本行
+            return null;
+        }
         String simpleClassName = dbOperWrapper.querySimpleClassName(className);
         String methodName = JavaCG2ClassMethodUtil.getMethodNameFromFull(fullMethod);
         String returnTypeNad = readLineData();

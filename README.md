@@ -273,11 +273,12 @@ java-all-call-graph 库的其他类读取数据库数据，按要求生成数据
 
 #### 9.2.2.1. Map 格式-key value 形式的参数
 
-当前项目中各个参数的对应两种枚举，分别是与数据库无关的配置参数、与数据库有关的配置参数
+当前项目中各个参数的对应三种枚举，分别是与数据库无关的配置参数、与数据库有关的配置参数、兼容性检查相关的配置参数
 
 ```
 com.adrninistrator.jacg.conf.enums.ConfigKeyEnum
 com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum
+com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum
 ```
 
 以上枚举对应的配置文件分别如下
@@ -285,6 +286,7 @@ com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum
 ```
 _jacg_config/config.properties
 _jacg_config/config_db.properties
+_jacg_config/compat.properties
 ```
 
 每个枚举常量代表一个参数，参数为键值对形式，每个参数指定唯一的值
@@ -463,6 +465,7 @@ gradlew gen_run_jar
 |目录或文件类型|目录或文件名称|作用|
 |---|---|---|
 |目录|_jacg_config|基本的配置文件目录|
+|文件|_jacg_config/compat.properties|兼容性检查相关的配置参数（对应 ConfigCompatKeyEnum），独立配置文件；文件不存在时会按模板自动创建|
 |文件|app.name|当前应用的调用关系写入数据库里的表名后缀|
 |文件|db.use.h2|是否使用 H2 数据库，true: 使用，false: 不使用|
 |目录|_jacg_find_stack_keyword|保存需要查找的关键字的目录|

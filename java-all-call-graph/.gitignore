@@ -9,6 +9,7 @@
 .classpath
 /_jacg_o_ee/
 /_jacg_o_er/
+/_jacg_o_jcc/
 /_jacg_jar_compatibility/
 /_unittest_output/
 /jar_output_dir/
@@ -21,3 +22,4 @@
 /src/test/java/test/jardiff/
 runlocal/
 prompt/
+unittest_runlocal.gradle

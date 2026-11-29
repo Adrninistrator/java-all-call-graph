@@ -2,6 +2,7 @@ package com.adrninistrator.jacg.runner;
 
 import com.adrninistrator.jacg.annotation.attributes.AnnotationAttributesFormatter;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
+import com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
 import com.adrninistrator.jacg.conf.enums.OtherConfigFileUseListEnum;
@@ -102,6 +103,12 @@ public class RunnerWriteCallGraphFile extends AbstractRunner {
 
     // 调用java-callgraph2生成jar包的方法调用关系
     protected boolean callJavaCallGraph2() {
+        // 将配置的javacg2并行解析线程数透传至java-callgraph2（仅大于1时覆盖，默认1时保持java-callgraph2组件自身的配置不变）
+        int parseThreadNum = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_PARSE_THREAD_NUM);
+        if (parseThreadNum > 1) {
+            javaCG2ConfigureWrapper.setMainConfig(JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM, String.valueOf(parseThreadNum));
+        }
+
         // 生成java-callgraph2使用的配置参数
         javaCG2Entry = new JavaCG2Entry(javaCG2ConfigureWrapper);
 
@@ -237,7 +244,7 @@ public class RunnerWriteCallGraphFile extends AbstractRunner {
     private boolean recordAllConfigToFile() {
         String filePath = JavaCG2FileUtil.genFilePath(javaCG2OutputInfo.getOutputDirPath(), JACG_CONFIG_FILE_NAME, javaCG2OutputInfo.getOutputFileExt());
         try (Writer writer = JavaCG2FileUtil.genBufferedWriter(filePath);) {
-            MainConfigInterface[][] mainConfigs = new MainConfigInterface[][]{ConfigKeyEnum.values(), ConfigDbKeyEnum.values()};
+            MainConfigInterface[][] mainConfigs = new MainConfigInterface[][]{ConfigKeyEnum.values(), ConfigDbKeyEnum.values(), ConfigCompatKeyEnum.values()};
             if (!configureWrapper.recordAllConfigToFile(writer, mainConfigs, OtherConfigFileUseListEnum.values(), OtherConfigFileUseSetEnum.values(), new ElConfigInterface[]{})) {
                 return false;
             }

@@ -3,6 +3,7 @@ package com.adrninistrator.jacg.runner.base;
 import com.adrninistrator.jacg.common.JACGConstants;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
+import com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum;
 import com.adrninistrator.javacg2.exceptions.JavaCG2RuntimeException;
 import com.adrninistrator.javacg2.thread.ThreadFactory4TPE;
 import com.adrninistrator.javacg2.util.JavaCG2ThreadUtil;
@@ -10,6 +11,12 @@ import com.adrninistrator.texttoexcel.entry.TextToExcelEntry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -43,10 +50,15 @@ public abstract class AbstractExecutor {
 
     private Integer excelWidthPx;
 
+    // 是否将文本结果文件转换为Excel（compat.output.excel，默认true；构造时读取，避免在工作线程重复获取配置）
+    private boolean outputExcel = true;
+
     public AbstractExecutor(ConfigureWrapper configureWrapper) {
         this.configureWrapper = configureWrapper;
         if (needGenerateExcel()) {
             excelWidthPx = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_TEXT_TO_EXCEL_WIDTH_PX);
+            Boolean outputExcelConfig = configureWrapper.getMainConfig(ConfigCompatKeyEnum.CKE_COMPAT_OUTPUT_EXCEL);
+            outputExcel = outputExcelConfig == null || outputExcelConfig;
         }
     }
 
@@ -118,10 +130,39 @@ public abstract class AbstractExecutor {
      * @return
      */
     public boolean textFileToExcel(String textFilePath) {
+        if (!outputExcel) {
+            logger.info("{}，跳过文本文件转Excel {}", ConfigCompatKeyEnum.CKE_COMPAT_OUTPUT_EXCEL.genConfigUsage(), textFilePath);
+            return true;
+        }
         if (excelWidthPx == null) {
             throw new JavaCG2RuntimeException("当前类初始化时未获取生成excel文件宽度像素参数 " + currentSimpleClassName);
         }
-        return new TextToExcelEntry(textFilePath, excelWidthPx, true).convertTextToExcel();
+
+        if (StandardCharsets.UTF_8.equals(Charset.defaultCharset())) {
+            // 平台默认字符集为UTF-8时直接转换
+            return new TextToExcelEntry(textFilePath, excelWidthPx, true).convertTextToExcel();
+        }
+
+        /*
+            java-text-to-excel组件使用FileReader（平台默认字符集）读取文件，本项目生成的文本文件固定为UTF-8，
+            平台默认字符集不是UTF-8时（如中文Windows为GBK）直接转换会导致Excel内容乱码，
+            因此先将文件内容转码为平台默认字符集的临时文件再执行转换
+         */
+        String tmpFilePath = textFilePath + ".tmp4excel." + System.currentTimeMillis() + "." + Thread.currentThread().getId();
+        try {
+            List<String> lines = Files.readAllLines(Paths.get(textFilePath), StandardCharsets.UTF_8);
+            Files.write(Paths.get(tmpFilePath), lines, Charset.defaultCharset());
+
+            TextToExcelEntry textToExcelEntry = new TextToExcelEntry(tmpFilePath, excelWidthPx, true);
+            // 显式指定输出文件路径，避免使用临时文件名
+            textToExcelEntry.setOutputExcelPath(textFilePath + "_" + System.currentTimeMillis() + ".xlsx");
+            return textToExcelEntry.convertTextToExcel();
+        } catch (Exception e) {
+            logger.error("转换Excel文件时出现异常 {} ", textFilePath, e);
+            return false;
+        } finally {
+            new File(tmpFilePath).delete();
+        }
     }
 
     public String getCurrentOutputDirPath() {

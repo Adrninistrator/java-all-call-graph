@@ -4,7 +4,11 @@ import com.adrninistrator.jacg.common.DC;
 import com.adrninistrator.jacg.common.JACGConstants;
 import com.adrninistrator.jacg.common.enums.DbTableInfoEnum;
 import com.adrninistrator.jacg.common.enums.SqlKeyEnum;
+import com.adrninistrator.jacg.compatibility.CompatibilityPriorityEnum;
+import com.adrninistrator.jacg.compatibility.CompatibilityRecordClassifier;
+import com.adrninistrator.jacg.compatibility.trace.ClassUpstreamTracer;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
+import com.adrninistrator.jacg.dto.compatibility.UpstreamTraceResult;
 import com.adrninistrator.jacg.dto.writedb.WriteDbData4ClassInfo;
 import com.adrninistrator.jacg.dto.writedb.WriteDbData4ClassReference;
 import com.adrninistrator.jacg.dto.writedb.WriteDbData4JarInfo;
@@ -15,7 +19,6 @@ import com.adrninistrator.jacg.writer.WriterSupportHeader;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * @author adrninistrator
@@ -27,9 +30,20 @@ public class DupClassReferenceCheckHandler extends BaseCompatibilityCheckHandler
     // 代表当前查询的唯一类名
     private String currentSimpleClassName = null;
 
-    private Map<Integer, WriteDbData4JarInfo> jarInfoMap;
+    // 需人工核实结果文件的Writer（写有正向命中信号且依赖链非空的记录）
+    private WriterSupportHeader reviewWriter;
 
-    private WriterSupportHeader writer;
+    // 链空汇总结果文件的Writer（写有正向命中信号但依赖链为空的降级记录）
+    private WriterSupportHeader emptyChainWriter;
+
+    // 全量结果文件的Writer（写全部记录，含被过滤的）
+    private WriterSupportHeader fullWriter;
+
+    // 兼容性检查记录分类器
+    private CompatibilityRecordClassifier classifier;
+
+    // 类向上追溯器（生成项目类依赖链）
+    private ClassUpstreamTracer upstreamTracer;
 
     public DupClassReferenceCheckHandler(ConfigureWrapper configureWrapper) {
         super(configureWrapper);
@@ -100,12 +114,44 @@ public class DupClassReferenceCheckHandler extends BaseCompatibilityCheckHandler
                 }
                 // 被引用的类不存在
                 WriteDbData4ClassInfo classInfo = classInfoHandler.queryClassInfoByClassName(className);
+
+                // 向上追溯直接引用方是否被项目类依赖
+                UpstreamTraceResult traceResult = upstreamTracer.trace(currentClassReference.getSimpleClassName());
+                boolean tracedToProject = traceResult.isHit();
+
+                // 判定记录优先级（追溯命中参与判定：关注范围未命中但链非空时定为P2B）
+                CompatibilityPriorityEnum priority = classifier.classify(className, classReference.getReferencedClassName(), tracedToProject);
+
+                // 生成项目类依赖链（完整类名形式：最顶层项目类>…>直接引用方>被引用的不存在的类），未追溯到项目类时为空
+                StringBuilder dependencyChain = new StringBuilder();
+                if (tracedToProject) {
+                    dependencyChain.append(traceResult.genHitChainFullClassName()).append(">").append(classReference.getReferencedClassName());
+                }
+
                 WriteDbData4JarInfo jarInfo = jarInfoMap.get(classReference.getJarNum());
-                writer.writeDataInLine(className,
+                // 全量文件写入全部记录；人工复核文件写"有正向命中信号且链非空"的记录；链空汇总文件写"有正向命中信号但链空"的降级记录
+                // 注：重复同名类不查询@ConditionalOnClass注解属性，本列写空（修复与文件表头的列对齐）
+                fullWriter.writeDataInLine(className,
+                        "",
                         classInfo.getClassPathInJar(),
                         jarInfo.getJarFullPath(),
                         jarInfo.getInnerJarPath(),
-                        classReference.getReferencedClassName());
+                        classReference.getReferencedClassName(),
+                        dependencyChain.toString(),
+                        priority.getCode(),
+                        classReference.getReferencePosition());
+                if (priority.isNeedReview()) {
+                    WriterSupportHeader targetWriter = tracedToProject ? reviewWriter : emptyChainWriter;
+                    targetWriter.writeDataInLine(className,
+                            "",
+                            classInfo.getClassPathInJar(),
+                            jarInfo.getJarFullPath(),
+                            jarInfo.getInnerJarPath(),
+                            classReference.getReferencedClassName(),
+                            dependencyChain.toString(),
+                            priority.getCode(),
+                            classReference.getReferencePosition());
+                }
             }
         }
         return true;
@@ -117,11 +163,23 @@ public class DupClassReferenceCheckHandler extends BaseCompatibilityCheckHandler
         return true;
     }
 
-    public void setJarInfoMap(Map<Integer, WriteDbData4JarInfo> jarInfoMap) {
-        this.jarInfoMap = jarInfoMap;
+    public void setReviewWriter(WriterSupportHeader reviewWriter) {
+        this.reviewWriter = reviewWriter;
     }
 
-    public void setWriter(WriterSupportHeader writer) {
-        this.writer = writer;
+    public void setEmptyChainWriter(WriterSupportHeader emptyChainWriter) {
+        this.emptyChainWriter = emptyChainWriter;
+    }
+
+    public void setFullWriter(WriterSupportHeader fullWriter) {
+        this.fullWriter = fullWriter;
+    }
+
+    public void setClassifier(CompatibilityRecordClassifier classifier) {
+        this.classifier = classifier;
+    }
+
+    public void setUpstreamTracer(ClassUpstreamTracer upstreamTracer) {
+        this.upstreamTracer = upstreamTracer;
     }
 }

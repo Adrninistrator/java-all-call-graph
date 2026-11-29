@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS jacg_method_call{appName} (
   description varchar(255) NOT NULL COMMENT '描述信息，默认为空',
   PRIMARY KEY (call_id),
   INDEX idx_mc_rmh{appName}(caller_method_hash),
-  INDEX idx_mc_hash{appName}(callee_method_hash, caller_method_hash),
+  -- idx_mc_hash 含 call_type 列：兼容性检查被调方驱动扫描的门禁查询（被调用方法hash+调用类型统计）为索引覆盖查询，不回表
+  INDEX idx_mc_hash{appName}(callee_method_hash, caller_method_hash, call_type),
   INDEX idx_mc_rscn{appName}(caller_simple_class_name(255)),
   -- 需要使用的单列索引
   INDEX idx_mc_escn{appName}(callee_simple_class_name(255)),

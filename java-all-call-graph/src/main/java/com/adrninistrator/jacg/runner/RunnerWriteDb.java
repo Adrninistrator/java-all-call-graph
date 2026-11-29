@@ -9,6 +9,7 @@ import com.adrninistrator.jacg.conf.ConfigureWrapper;
 import com.adrninistrator.jacg.conf.DbConfInfo;
 import com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
+import com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum;
 import com.adrninistrator.jacg.conf.enums.OtherConfigFileUseListEnum;
 import com.adrninistrator.jacg.conf.enums.OtherConfigFileUseSetEnum;
 import com.adrninistrator.jacg.conf.writer.JACGConfigWriter;
@@ -123,7 +124,12 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -131,6 +137,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * @author adrninistrator
@@ -140,6 +147,50 @@ import java.util.Set;
 
 public class RunnerWriteDb extends RunnerWriteCallGraphFile {
     private static final Logger logger = LoggerFactory.getLogger(RunnerWriteDb.class);
+
+    // 写数据库各步骤名称（记录到 WriteDbResult 中，供外部获取并比较不同步骤执行耗时）
+    private static final String STEP_CREATE_TABLES = "create_tables";
+    private static final String STEP_TRUNCATE_TABLES = "truncate_tables";
+    private static final String STEP_ADD_EXTENSIONS = "add_extensions";
+    private static final String STEP_PARSE_JAR = "parse_jar_javacg2";
+    private static final String STEP_HANDLE_CONFIG = "handle_config";
+    private static final String STEP_HANDLE_CLASS_REFERENCE_AND_NAME = "handle_class_reference_and_name";
+    private static final String STEP_HANDLE_METHOD = "handle_method";
+    private static final String STEP_WAIT_4_TPE_DONE = "wait_4_tpe_done";
+    private static final String STEP_HANDLE_SPRING_INFO = "handle_spring_info";
+    private static final String STEP_HANDLE_ANNOTATIONS = "handle_annotations";
+    private static final String STEP_HANDLE_CLASS_INFO = "handle_class_info";
+    private static final String STEP_HANDLE_EXTENDS_IMPL = "handle_extends_impl";
+    private static final String STEP_HANDLE_CLASS_ONLY_AUX = "handle_class_only_aux";
+    private static final String STEP_HANDLE_LAMBDA_METHOD_INFO = "handle_lambda_method_info";
+    private static final String STEP_HANDLE_FIELD = "handle_field";
+    private static final String STEP_HANDLE_MYBATIS_INFO = "handle_mybatis_info";
+    private static final String STEP_HANDLE_CLASS_GENERICS_TYPE = "handle_class_generics_type";
+    private static final String STEP_HANDLE_FIELD_RELATIONSHIP = "handle_field_relationship";
+    private static final String STEP_HANDLE_CONF_FILE = "handle_conf_file";
+    private static final String STEP_HANDLE_PARSED_CUSTOM_DATA = "handle_parsed_custom_data";
+    private static final String STEP_HANDLE_METHOD_CALL = "handle_method_call";
+    private static final String STEP_HANDLE_METHOD_CALL_PASSED_GET_SET = "handle_method_call_passed_get_set";
+    private static final String STEP_HANDLE_MYBATIS_MS_JAVA_COLUMN = "handle_mybatis_ms_java_column";
+    private static final String STEP_MANUAL_ADD_METHOD_CALL = "manual_add_method_call";
+    private static final String STEP_HANDLE_PLACEHOLDER_METHOD_CALL = "handle_placeholder_method_call";
+    private static final String STEP_HANDLE_JAR_INFO = "handle_jar_info";
+    private static final String STEP_HANDLE_SPRING_AOP_ADVICE = "handle_spring_aop_advice";
+    private static final String STEP_CHECK_RESULT = "check_result";
+    private static final String STEP_HANDLE_SPRING_AOP_AFFECTED_METHOD = "handle_spring_aop_affected_method";
+
+    /*
+        写库完成标记（H2 文件模式）：用于区分“数据库内容完整”与“上次写库中途中断留下的半成品库”
+        - .write_in_progress：开始写库时创建，写库成功结束时删除；下次执行发现该文件存在，说明上次未完成，不能跳过写库
+        - .write_complete：写库成功后创建；仅作为诊断信息，跳过判断仍以 jar_info/文件 HASH 为准
+        非 H2 数据库不创建标记，保持原有行为
+     */
+    private static final String WRITE_DB_IN_PROGRESS_SUFFIX = ".write_in_progress";
+    private static final String WRITE_DB_COMPLETE_SUFFIX = ".write_complete";
+    private static final String WRITE_DB_MARKER_VERSION = "1";
+
+    // 解析产物中的重复同名类信息文件（每行一个重复同名类，无表头）
+    private static final String DUP_CLASS_INFO_FILE_NAME = "dup_class_info.txt";
 
     // 写数据库的结果信息
     protected final WriteDbResult writeDbResult = new WriteDbResult();
@@ -160,17 +211,14 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
 
     private boolean delNumberInIndex;
 
-    // 写库阶段开始时间（operate 开始时记录，用于耗时拆分观测）
-    private long writeDbStartMillis;
-
-    // 解析阶段（java-callgraph2生成中间文件）耗时，用于耗时拆分观测
-    private long parseSpendMillis;
-
     // 写数据库次数
     private int writeDbTimes = 0;
 
     // 跳过调用java-callgraph2的步骤
     private boolean skipCallJavaCG2 = false;
+
+    // 仅写入类级检查所需的表（配合 skipCallJavaCG2，用已有方法级解析产物构建 class-only 数据库）
+    private boolean writeOnlyClassTables = false;
 
     // 是否需要解析Spring AOP信息
     private boolean parseSpringAopInfo;
@@ -242,9 +290,9 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
 
     // 执行实际处理
     private boolean operate() {
-        // 记录写库阶段开始时间，用于耗时拆分观测
-        writeDbStartMillis = System.currentTimeMillis();
-        parseSpendMillis = 0;
+        // 记录写数据库开始时间，用于耗时拆分（各步骤耗时记录到 WriteDbResult，供外部获取并比较）
+        long operateStartTime = System.currentTimeMillis();
+        writeDbResult.setParseSpendMillis(0L);
         boolean skipWhenNotModified = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_SKIP_WRITE_DB_WHEN_JAR_NOT_MODIFIED);
         // 判断需要解析的jar文件没有变化时是否跳过写数据库操作
         if (skipWhenNotModified) {
@@ -262,30 +310,27 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
 
         logger.info("后续会尝试执行写数据库操作");
         writeDbTimes++;
+        // 标记开始写库（写库成功结束时删除；中途中断/异常时保留，供下次执行判断不能跳过写库）
+        markWriteDbStart();
 
         boolean dropOrTruncate = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_DROP_OR_TRUNCATE_TABLE);
         logger.info("写数据库表之前执行 {} 操作", (dropOrTruncate ? "DROP" : "TRUNCATE"));
 
         if (!useNeo4j()) {
             // 创建数据库表
-            if (!createTables(dropOrTruncate)) {
+            if (!doWriteDbStep(STEP_CREATE_TABLES, () -> createTables(dropOrTruncate))) {
                 return false;
             }
         }
 
         // 清理数据库表
-        if (!dropOrTruncate && !truncateTables()) {
+        if (!dropOrTruncate && !doWriteDbStep(STEP_TRUNCATE_TABLES, this::truncateTables)) {
             return false;
         }
 
         if (!useNeo4j()) {
-            // 添加用于人工添加方法调用关系的处理类
-            if (!addManualAddMethodCallExtensions()) {
-                return false;
-            }
-
-            // 添加 java-all-call-graph 组件处理方法调用的扩展类
-            if (!addJACGMethodCallExtensions()) {
+            // 添加用于人工添加方法调用关系的处理类、java-all-call-graph 组件处理方法调用的扩展类
+            if (!doWriteDbStep(STEP_ADD_EXTENSIONS, () -> addManualAddMethodCallExtensions() && addJACGMethodCallExtensions())) {
                 return false;
             }
         }
@@ -314,26 +359,30 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
             if (!callJavaCallGraph2()) {
                 return false;
             }
-            // 观测：记录解析阶段（java-callgraph2生成中间文件）耗时，用于评估解析 vs 写库占比
-            parseSpendMillis = System.currentTimeMillis() - parseStartTime;
+            // 记录解析阶段（java-callgraph2生成中间文件）耗时，用于评估解析 vs 写库占比（记录到 WriteDbResult，供外部获取并比较）
+            long parseSpendMillis = System.currentTimeMillis() - parseStartTime;
+            writeDbResult.setParseSpendMillis(parseSpendMillis);
+            writeDbResult.recordStepSpend(STEP_PARSE_JAR, parseSpendMillis);
         }
 
         // 创建线程池
-        // H2 数据库为单文件存储，写入并发过高会因文件锁争用退化（实测16线程退化），限制为较小并发数；
+        // H2 数据库为单文件存储，写入并发过高会因文件锁争用退化（基准实测16线程起退化，4线程最优），
+        // 使用 thread.num 配置参数控制并发数，但 H2 限制为不超过 4（H2_WRITE_DB_THREAD_NUM）；
         // 其他数据库（MySQL/PostgreSQL）使用 thread.num 配置参数控制并发数（不限制上限）
         if (useH2Db) {
-            createThreadPoolExecutor(JACGConstants.H2_WRITE_DB_THREAD_NUM);
+            int threadNum = configureWrapper.getMainConfig(ConfigKeyEnum.CKE_THREAD_NUM);
+            createThreadPoolExecutor(Math.min(threadNum, JACGConstants.H2_WRITE_DB_THREAD_NUM));
         } else {
             createThreadPoolExecutor(null);
         }
 
         // 处理组件使用的配置参数
-        if (!useNeo4j() && !handleConfig()) {
+        if (!useNeo4j() && !doWriteDbStep(STEP_HANDLE_CONFIG, this::handleConfig)) {
             return false;
         }
 
         // 处理引用的类信息，需要先处理
-        if (!handleClassReferenceAndName()) {
+        if (!doWriteDbStep(STEP_HANDLE_CLASS_REFERENCE_AND_NAME, this::handleClassReferenceAndName)) {
             return false;
         }
 
@@ -341,29 +390,29 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
         Set<String> withReturnGenericsTypeMethodHash = new HashSet<>();
         Set<Integer> withInfoCallIdSet = new HashSet<>();
         // 处理方法
-        if (!handleMethod(withArgsGenericsTypeMethodHash, withReturnGenericsTypeMethodHash, withInfoCallIdSet)) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_METHOD, () -> handleMethod(withArgsGenericsTypeMethodHash, withReturnGenericsTypeMethodHash, withInfoCallIdSet))) {
             return false;
         }
 
         // 以下处理注解信息时会处理 Spring Task、Controller ，需要等前面的方法相关信息处理完毕
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         JavaCG2Counter springTaskAnnotationCounter = new JavaCG2Counter();
         // 处理Spring相关信息（不包括Spring Controller）
-        if (!handleSpringInfo(springTaskAnnotationCounter)) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_SPRING_INFO, () -> handleSpringInfo(springTaskAnnotationCounter))) {
             return false;
         }
 
         Set<String> withAnnotationMethodHashSet = new HashSet<>();
         // 处理注解信息
-        if (!handleAnnotations(withAnnotationMethodHashSet, springTaskAnnotationCounter)) {
+        if (!doWriteDbStep(STEP_HANDLE_ANNOTATIONS, () -> handleAnnotations(withAnnotationMethodHashSet, springTaskAnnotationCounter))) {
             return false;
         }
 
         // 枚举唯一类名集合
         Set<String> enumSimpleClassNameSet = new HashSet<>();
         // 处理类的信息
-        if (!handleClassInfo(enumSimpleClassNameSet)) {
+        if (!doWriteDbStep(STEP_HANDLE_CLASS_INFO, () -> handleClassInfo(enumSimpleClassNameSet))) {
             return false;
         }
 
@@ -375,29 +424,35 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
         Map<String, String> extendsSimpleClassNameMap = new HashMap<>();
 
         // 处理继承与实现相关信息
-        if (!handleExtendsImpl(extendsSimpleClassNameMap)) {
+        if (!doWriteDbStep(STEP_HANDLE_EXTENDS_IMPL, () -> handleExtendsImpl(extendsSimpleClassNameMap))) {
+            return false;
+        }
+
+        // class-only 模式：存在重复同名类时补 method_info/field_info 及重复类版本，供 DupClassCheckHandler 产出完整 a.3
+        // 无重复类时不补写，避免写入 80 万+ method_info/27 万+ field_info 使写库从约 55s 增至 128s
+        if (writeOnlyClassTables && needWriteClassOnlyAuxInfo() && !doWriteDbStep(STEP_HANDLE_CLASS_ONLY_AUX, this::handleClassOnlyAuxInfo)) {
             return false;
         }
 
         // 处理Lambda表达式方法信息
-        if (!handleLambdaMethodInfo()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_LAMBDA_METHOD_INFO, this::handleLambdaMethodInfo)) {
             return false;
         }
 
         // 处理字段
-        if (!handleField()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_FIELD, this::handleField)) {
             return false;
         }
 
         Set<String> myBatisMapperMethodSet = new HashSet<>();
         Set<String> myBatisMapperMethodWriteSet = new HashSet<>();
         // 处理MyBatis信息
-        if (!handleMyBatisInfo(myBatisMapperMethodSet, myBatisMapperMethodWriteSet)) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_MYBATIS_INFO, () -> handleMyBatisInfo(myBatisMapperMethodSet, myBatisMapperMethodWriteSet))) {
             return false;
         }
 
         // 处理类的泛型相关信息
-        if (!handleClassGenericsType()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_CLASS_GENERICS_TYPE, this::handleClassGenericsType)) {
             return false;
         }
 
@@ -419,82 +474,77 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
          */
         Map<String, Set<String>> setMethodSimpleClassMap = new HashMap<>();
         // 处理get/set方法，以对应的调用关系
-        if (!handleFieldRelationship(extendsSimpleClassNameMap, enumSimpleClassNameSet, getMethodSimpleClassMap, setMethodSimpleClassMap)) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_FIELD_RELATIONSHIP,
+                () -> handleFieldRelationship(extendsSimpleClassNameMap, enumSimpleClassNameSet, getMethodSimpleClassMap, setMethodSimpleClassMap))) {
             return false;
         }
 
         // 处理配置文件
-        if (!handleConfFile()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_CONF_FILE, this::handleConfFile)) {
             return false;
         }
 
         // 处理解析jar文件时获取的自定义数据
-        if (!handleParsedCustomData()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_PARSED_CUSTOM_DATA, this::handleParsedCustomData)) {
             return false;
         }
 
         // 等待前面的其他文件写入数据库完毕
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         // 处理方法调用关系文件
-        if (!handleMethodCall(extendsSimpleClassNameMap, withAnnotationMethodHashSet, withInfoCallIdSet, withArgsGenericsTypeMethodHash, withReturnGenericsTypeMethodHash,
-                myBatisMapperMethodSet, myBatisMapperMethodWriteSet, getMethodSimpleClassMap, setMethodSimpleClassMap)) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_METHOD_CALL,
+                () -> handleMethodCall(extendsSimpleClassNameMap, withAnnotationMethodHashSet, withInfoCallIdSet, withArgsGenericsTypeMethodHash, withReturnGenericsTypeMethodHash,
+                        myBatisMapperMethodSet, myBatisMapperMethodWriteSet, getMethodSimpleClassMap, setMethodSimpleClassMap))) {
             return false;
         }
 
         // 等待写入方法调用数据完成
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         // 处理通过方法调用传递的get/set方法关联关系（需要在处理方法调用关系后面执行）
-        if (!handleMethodCallPassedGetSet()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_METHOD_CALL_PASSED_GET_SET, this::handleMethodCallPassedGetSet)) {
             return false;
         }
 
         // 等待通过方法调用传递的get/set方法关联关系处理完毕
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         // 处理MyBatis XML文件中sql脚本的字段与Java代码的关联关系（需要在处理方法调用关系后面执行）
-        if (!handleMyBatisMSJavaColumn()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_MYBATIS_MS_JAVA_COLUMN, this::handleMyBatisMSJavaColumn)) {
             return false;
         }
 
 
         // 等待写入数据完成
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         // 人工添加方法调用关系（需要在方法调用关系文件处理完毕后执行）
-        if (!manualAddMethodCall()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_MANUAL_ADD_METHOD_CALL, this::manualAddMethodCall)) {
             return false;
         }
 
         // 处理占位的方法调用，对被调用方法信息进行替换
-        if (!handlePlaceholderMethodCall()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_PLACEHOLDER_METHOD_CALL, this::handlePlaceholderMethodCall)) {
             return false;
         }
 
         // 处理jar文件信息，在所有其他表写完后再写入，这样可以通过jar文件信息判断其他表有没有写入成功
-        if (!handleJarInfo()) {
+        if (!doWriteDbStep(STEP_HANDLE_JAR_INFO, this::handleJarInfo)) {
             return false;
         }
 
         // 等待所有写入数据完成
-        wait4TPEDone();
+        wait4TPEDoneStep();
 
         // 处理Spring AOP advice
-        if (!handleSpringAopAdvice()) {
+        if (!writeOnlyClassTables && !doWriteDbStep(STEP_HANDLE_SPRING_AOP_ADVICE, this::handleSpringAopAdvice)) {
             return false;
         }
 
         // 检查执行结果
-        if (!checkResult()) {
+        if (!doWriteDbStep(STEP_CHECK_RESULT, this::checkResult)) {
             return false;
-        }
-
-        // 观测：打印解析阶段与写库阶段耗时占比，用于评估提速方向（解析 vs 写库）
-        if (parseSpendMillis > 0) {
-            long totalSpendMillis = System.currentTimeMillis() - writeDbStartMillis;
-            long writeSpendMillis = totalSpendMillis - parseSpendMillis;
-            logger.info("耗时拆分：解析阶段（java-callgraph2生成中间文件）{} 毫秒，写库阶段（各表写入）{} 毫秒，总耗时 {} 毫秒", parseSpendMillis, writeSpendMillis, totalSpendMillis);
         }
 
         if (useH2Db) {
@@ -503,7 +553,36 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
         }
 
         // 处理Spring AOP advice影响的方法
-        return handleSpringAopAdviceAffectedMethod();
+        boolean handleResult = writeOnlyClassTables
+                || doWriteDbStep(STEP_HANDLE_SPRING_AOP_AFFECTED_METHOD, this::handleSpringAopAdviceAffectedMethod);
+
+        // 记录写数据库总耗时与写库阶段耗时，用于评估提速方向（解析 vs 写库），并打印各步骤耗时拆分
+        long totalSpendMillis = System.currentTimeMillis() - operateStartTime;
+        writeDbResult.setTotalSpendMillis(totalSpendMillis);
+        writeDbResult.setWriteDbSpendMillis(totalSpendMillis - writeDbResult.getParseSpendMillis());
+        logger.info("写数据库耗时拆分：\n{}", writeDbResult.genStepSpendText());
+
+        if (handleResult) {
+            // 写库成功结束：删除“进行中”标记，写入“已完成”标记
+            markWriteDbComplete();
+        }
+        return handleResult;
+    }
+
+    // 执行一个写数据库步骤，并记录步骤耗时到 WriteDbResult，供外部获取并比较不同步骤执行耗时
+    private boolean doWriteDbStep(String stepName, BooleanSupplier stepSupplier) {
+        long stepStartTime = System.currentTimeMillis();
+        boolean stepResult = stepSupplier.getAsBoolean();
+        writeDbResult.recordStepSpend(stepName, System.currentTimeMillis() - stepStartTime);
+        return stepResult;
+    }
+
+    // 等待线程池中的写库任务执行完毕，并记录等待耗时（等待耗时即对应阶段数据实际写入数据库的耗时）
+    private void wait4TPEDoneStep() {
+        doWriteDbStep(STEP_WAIT_4_TPE_DONE, () -> {
+            wait4TPEDone();
+            return true;
+        });
     }
 
     // 处理Spring AOP advice影响的方法
@@ -519,10 +598,11 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
         jacgConfigWriter.setBaseConfigureWrapper(configureWrapper);
         boolean result1 = jacgConfigWriter.genMainConfig(ConfigKeyEnum.values());
         boolean result2 = jacgConfigWriter.genMainConfig(ConfigDbKeyEnum.values());
+        boolean resultCompat = jacgConfigWriter.genMainConfig(ConfigCompatKeyEnum.values());
         boolean result3 = jacgConfigWriter.genOtherConfig(OtherConfigFileUseListEnum.values());
         boolean result4 = jacgConfigWriter.genOtherConfig(OtherConfigFileUseSetEnum.values());
         boolean result5 = jacgConfigWriter.genElConfig(ElConfigEnum.values(), ElConstants.getElDirUsageMap());
-        if (!result1 || !result2 || !result3 || !result4 || !result5) {
+        if (!result1 || !result2 || !resultCompat || !result3 || !result4 || !result5) {
             return false;
         }
 
@@ -644,6 +724,13 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
                 logger.info("H2数据库文件不存在，不能跳过写数据库步骤 {}", h2DbFile.getAbsolutePath());
                 return false;
             }
+
+            // 上次写库未完成（存在进行中标记）时，数据库内容可能不完整，不能跳过写库
+            File inProgressMarker = getWriteDbMarkerFile(WRITE_DB_IN_PROGRESS_SUFFIX);
+            if (inProgressMarker != null && inProgressMarker.exists()) {
+                logger.warn("检测到上次写数据库未完成（存在标记 {}），本次不跳过写数据库操作", inProgressMarker.getAbsolutePath());
+                return false;
+            }
         }
 
         if (!dbOperator.checkTableExists(DbTableInfoEnum.DTIE_JAR_INFO)) {
@@ -653,6 +740,58 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
 
         // 检查配置文件与jar_info表中的jar文件是否不一致或出现变化
         return !checkSomeJarModified(jarPathList);
+    }
+
+    // 获取写库标记文件（仅 H2 文件模式；其他数据库返回 null）
+    private File getWriteDbMarkerFile(String suffix) {
+        if (!useH2Db) {
+            return null;
+        }
+        return new File(getH2DbFile().getAbsolutePath() + suffix);
+    }
+
+    // 标记开始写库：删除旧的完成标记，创建进行中标记
+    private void markWriteDbStart() {
+        File completeMarker = getWriteDbMarkerFile(WRITE_DB_COMPLETE_SUFFIX);
+        if (completeMarker == null) {
+            return;
+        }
+        File inProgressMarker = getWriteDbMarkerFile(WRITE_DB_IN_PROGRESS_SUFFIX);
+        try {
+            deleteMarkerFile(completeMarker);
+            Files.write(inProgressMarker.toPath(), genWriteDbMarkerContent("in_progress").getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            // 标记文件写入失败不影响写库主流程，只记录日志（极端情况下无法区分半成品库）
+            logger.warn("创建写数据库进行中标记失败 {}", inProgressMarker.getAbsolutePath(), e);
+        }
+    }
+
+    // 标记写库完成：删除进行中标记，写入完成标记
+    private void markWriteDbComplete() {
+        File inProgressMarker = getWriteDbMarkerFile(WRITE_DB_IN_PROGRESS_SUFFIX);
+        if (inProgressMarker == null) {
+            return;
+        }
+        File completeMarker = getWriteDbMarkerFile(WRITE_DB_COMPLETE_SUFFIX);
+        try {
+            deleteMarkerFile(inProgressMarker);
+            Files.write(completeMarker.toPath(), genWriteDbMarkerContent("complete").getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            logger.warn("写入写数据库完成标记失败 {}", completeMarker.getAbsolutePath(), e);
+        }
+    }
+
+    private void deleteMarkerFile(File markerFile) {
+        if (markerFile.exists() && !markerFile.delete()) {
+            logger.warn("删除写数据库标记文件失败 {}", markerFile.getAbsolutePath());
+        }
+    }
+
+    private String genWriteDbMarkerContent(String status) {
+        return "version=" + WRITE_DB_MARKER_VERSION + "\n"
+                + "status=" + status + "\n"
+                + "time=" + System.currentTimeMillis() + "\n"
+                + "h2DbFile=" + getH2DbFile().getAbsolutePath() + "\n";
     }
 
     // 创建数据库表
@@ -812,9 +951,111 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
     }
 
     // 处理注解信息
+    /**
+     * class-only 模式是否补写 method_info/field_info 及重复类版本（供 DupClassCheckHandler 产出完整 a.3）
+     *
+     * <p>仅当解析产物中存在重复同名类时才补写（无重复类时 a.3 必然为空，补写纯属浪费）。
+     *
+     * @return true=补写
+     */
+    private boolean needWriteClassOnlyAuxInfo() {
+        return hasDuplicateClassInParseOutput(javaCG2OutputInfo == null ? null : javaCG2OutputInfo.getOutputDirPath());
+    }
+
+    /**
+     * 判断解析产物中是否存在重复同名类（dup_class_info.txt 存在且至少有 1 行数据）
+     *
+     * @param parseOutputDir javacg2 解析产物目录
+     * @return true=存在重复同名类
+     */
+    public static boolean hasDuplicateClassInParseOutput(String parseOutputDir) {
+        if (StringUtils.isBlank(parseOutputDir)) {
+            return false;
+        }
+        File dupClassInfoFile = new File(parseOutputDir, DUP_CLASS_INFO_FILE_NAME);
+        if (!dupClassInfoFile.isFile()) {
+            return false;
+        }
+        // 该文件无表头：一行一个重复同名类，读到第一行即可判断
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(dupClassInfoFile), StandardCharsets.UTF_8))) {
+            return StringUtils.isNotBlank(reader.readLine());
+        } catch (Exception e) {
+            logger.warn("读取重复同名类文件失败，按不存在重复类处理 {}", dupClassInfoFile.getAbsolutePath(), e);
+            return false;
+        }
+    }
+
+    /**
+     * 读取解析产物中的重复同名类完整类名集合（dup_class_info.txt 第一列）
+     *
+     * @param parseOutputDir javacg2 解析产物目录
+     * @return 完整类名集合；文件不存在或读取失败返回 null（表示不过滤）
+     */
+    public static Set<String> readDuplicateClassNames(String parseOutputDir) {
+        if (StringUtils.isBlank(parseOutputDir)) {
+            return null;
+        }
+        File dupClassInfoFile = new File(parseOutputDir, DUP_CLASS_INFO_FILE_NAME);
+        if (!dupClassInfoFile.isFile()) {
+            return null;
+        }
+        Set<String> classNameSet = new HashSet<>();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(dupClassInfoFile), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (StringUtils.isBlank(line)) {
+                    continue;
+                }
+                classNameSet.add(StringUtils.substringBefore(line, JavaCG2Constants.FLAG_TAB));
+            }
+            return classNameSet;
+        } catch (Exception e) {
+            logger.warn("读取重复同名类文件失败，按不过滤处理 {}", dupClassInfoFile.getAbsolutePath(), e);
+            return null;
+        }
+    }
+
+    private boolean handleClassOnlyAuxInfo() {
+        // a.3 只涉及重复同名类：仅补写这些类的 method_info/field_info，避免全量补写（291 jar 约 80 万方法）
+        Set<String> dupClassNameSet = readDuplicateClassNames(
+                javaCG2OutputInfo == null ? null : javaCG2OutputInfo.getOutputDirPath());
+
+        WriteDbHandler4MethodInfo writeDbHandler4MethodInfo = genWriteDbHandler4MethodInfo();
+        initWriteDbHandler(writeDbHandler4MethodInfo);
+        writeDbHandler4MethodInfo.setClassNameFilter(dupClassNameSet);
+        if (!writeDbHandler4MethodInfo.handle(javaCG2OutputInfo)) {
+            return false;
+        }
+
+        WriteDbHandler4DupMethodInfo writeDbHandler4DupMethodInfo = new WriteDbHandler4DupMethodInfo(writeDbResult);
+        initWriteDbHandler(writeDbHandler4DupMethodInfo);
+        if (!writeDbHandler4DupMethodInfo.handle(javaCG2OutputInfo)) {
+            return false;
+        }
+
+        WriteDbHandler4FieldInfo writeDbHandler4FieldInfo = new WriteDbHandler4FieldInfo(writeDbResult);
+        initWriteDbHandler(writeDbHandler4FieldInfo);
+        writeDbHandler4FieldInfo.setClassNameFilter(dupClassNameSet);
+        if (!writeDbHandler4FieldInfo.handle(javaCG2OutputInfo)) {
+            return false;
+        }
+
+        WriteDbHandler4DupFieldInfo writeDbHandler4DupFieldInfo = new WriteDbHandler4DupFieldInfo(writeDbResult);
+        initWriteDbHandler(writeDbHandler4DupFieldInfo);
+        return writeDbHandler4DupFieldInfo.handle(javaCG2OutputInfo);
+    }
+
     private boolean handleAnnotations(Set<String> withAnnotationMethodHashSet, JavaCG2Counter springTaskAnnotationCounter) {
         if (useNeo4j()) {
             return true;
+        }
+        if (writeOnlyClassTables) {
+            // 仅类级表模式：只写类注解；方法/字段注解及 Spring Controller 依赖 method_info，不在 class-only 库中使用
+            WriteDbHandler4ClassAnnotation writeDbHandler4ClassAnnotation = new WriteDbHandler4ClassAnnotation(writeDbResult);
+            initWriteDbHandler(writeDbHandler4ClassAnnotation);
+            return writeDbHandler4ClassAnnotation.handle(javaCG2OutputInfo);
         }
         WriteDbHandler4MethodAnnotation writeDbHandler4MethodAnnotation = new WriteDbHandler4MethodAnnotation(writeDbResult);
         // 处理类注解信息
@@ -1635,8 +1876,28 @@ public class RunnerWriteDb extends RunnerWriteCallGraphFile {
         this.currentOutputDirPath = currentOutputDirPath;
     }
 
+    /**
+     * 仅写入类级检查所需的表（class_reference/class_name/class_annotation/class_info/extends_impl/jar_info 等），
+     * 用于从已有方法级解析产物构建 class-only 数据库，避免误写 method_call 等大表
+     *
+     * @param writeOnlyClassTables
+     */
+    public void setWriteOnlyClassTables(boolean writeOnlyClassTables) {
+        this.writeOnlyClassTables = writeOnlyClassTables;
+    }
+
     public int getWriteDbTimes() {
         return writeDbTimes;
+    }
+
+    /**
+     * 获取写数据库的结果信息
+     * 包含各表写入记录数、解析阶段/写库阶段/总耗时、各步骤执行耗时，供外部获取并比较（如比较不同数据库的写入速度）
+     *
+     * @return 写数据库的结果信息
+     */
+    public WriteDbResult getWriteDbResult() {
+        return writeDbResult;
     }
 }
 

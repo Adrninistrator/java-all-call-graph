@@ -21,7 +21,7 @@ public class TestClassInfoHandler extends TestRunByCodeBase {
 
     @Test
     public void $test0WriteDb() {
-        commonWriteDb();
+        commonWriteDbForce();
     }
 
     @Test

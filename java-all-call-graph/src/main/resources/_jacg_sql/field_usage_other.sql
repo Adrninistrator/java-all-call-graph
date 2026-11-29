@@ -17,5 +17,7 @@ CREATE TABLE IF NOT EXISTS jacg_field_usage_other{appName} (
   PRIMARY KEY (record_id),
   INDEX idx_fuo_scn{appName}(simple_class_name(255)),
   -- 需要使用的单列索引
-  INDEX idx_fuo_fiscn{appName}(field_in_simple_class_name(255))
+  INDEX idx_fuo_fiscn{appName}(field_in_simple_class_name(255)),
+  -- 分页查询（字段所在唯一类名+记录id排序）使用的复合索引，避免无ORDER BY时的每页重扫
+  INDEX idx_fuo_fiscn_rid{appName}(field_in_simple_class_name(255), record_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_bin COMMENT='使用其他类中字段的使用情况表';

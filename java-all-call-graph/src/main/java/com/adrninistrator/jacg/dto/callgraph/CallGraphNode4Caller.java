@@ -27,6 +27,9 @@ public class CallGraphNode4Caller {
      */
     private Map<Integer, String> replaceCalleeTypeArgSeqTypeMap;
 
+    // 被调用方边的批量缓存（消除逐行点查的空结果查询，见CallerBatchCache）
+    private final CallerBatchCache calleeBatchCache = new CallerBatchCache();
+
     public CallGraphNode4Caller(String callerMethodHash, int methodCallId, String callerFullMethod) {
         this.callerMethodHash = callerMethodHash;
         this.methodCallId = methodCallId;
@@ -73,5 +76,9 @@ public class CallGraphNode4Caller {
 
     public void setReplaceCalleeTypeArgSeqTypeMap(Map<Integer, String> replaceCalleeTypeArgSeqTypeMap) {
         this.replaceCalleeTypeArgSeqTypeMap = replaceCalleeTypeArgSeqTypeMap;
+    }
+
+    public CallerBatchCache getCalleeBatchCache() {
+        return calleeBatchCache;
     }
 }

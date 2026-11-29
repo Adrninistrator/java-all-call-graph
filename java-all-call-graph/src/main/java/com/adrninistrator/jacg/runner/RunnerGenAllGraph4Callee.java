@@ -9,6 +9,8 @@ import com.adrninistrator.jacg.conf.ConfigureWrapper;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
 import com.adrninistrator.jacg.conf.enums.OtherConfigFileUseSetEnum;
 import com.adrninistrator.jacg.dto.callgraph.CallGraphNode4Callee;
+import com.adrninistrator.jacg.dto.callgraph.CallGraphQueryStats;
+import com.adrninistrator.jacg.dto.callgraph.CallerBatchCache;
 import com.adrninistrator.jacg.dto.callgraph.SuperCallChildInfo;
 import com.adrninistrator.jacg.dto.method.MethodAndHash;
 import com.adrninistrator.jacg.dto.methodcall.MethodCallLineData;
@@ -60,6 +62,15 @@ import java.util.Set;
 
 public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
     private static final Logger logger = LoggerFactory.getLogger(RunnerGenAllGraph4Callee.class);
+
+    // 生成调用链过程的查询打点统计（提速决策数据依据，配置开关 call.graph.gen.stats）
+    private CallGraphQueryStats queryStats;
+
+    // 调用方边批量查询大小（一次查100条替代逐条查询，消除~50%的空结果查询）
+    private static final int CALLER_QUERY_BATCH_SIZE = 100;
+
+    // 有上层调用边的被调用方法HASH集合（生成开始时一次性加载，用于预判无调用方的方法不发空结果DB查询）
+    private Set<String> calleeMethodHashWithEdgeSet;
 
     /*
         当前生成的方法完整调用链数据Map
@@ -116,6 +127,10 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
 
     // 执行实际处理
     private boolean operate() {
+        // 初始化查询打点统计
+        queryStats = new CallGraphQueryStats(configureWrapper.getMainConfig(ConfigKeyEnum.CKE_CALL_GRAPH_GEN_STATS));
+        long totalStartTime = System.currentTimeMillis();
+
         // 生成需要处理的任务信息
         Map<String, CalleeTaskInfo> calleeTaskInfoMap = genCalleeTaskInfo();
         if (calleeTaskInfoMap == null) {
@@ -132,6 +147,11 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
             allMethodCallLineData4EeMap = new HashMap<>();
         }
 
+        // 一次性加载有上层调用边的被调用方法HASH集合（用于预判无调用方的方法，避免对其发起注定为空的DB查询）
+        if (!loadCalleeMethodHashWithEdgeSet()) {
+            return false;
+        }
+
         // 创建线程池，不指定任务数量，因为在对类进行处理时实际需要处理的方法数无法提前知道
         createThreadPoolExecutor(null);
 
@@ -141,12 +161,16 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
             if (!handleOneCalleeClass(calleeTaskInfoEntry)) {
                 // 等待直到任务执行完毕
                 wait4TPEDone();
+                // 失败路径同样输出查询打点统计摘要（已处理任务的统计数据仍有决策价值）
+                logger.info(queryStats.genSummary(System.currentTimeMillis() - totalStartTime));
                 return false;
             }
         }
 
         // 等待直到任务执行完毕
         wait4TPEDone();
+        // 输出查询打点统计摘要（生成结束后）
+        logger.info(queryStats.genSummary(System.currentTimeMillis() - totalStartTime));
         return true;
     }
 
@@ -313,6 +337,7 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
         wait4TPEAllowExecute();
 
         executeByTPE(() -> {
+            long taskStartTime = System.nanoTime();
             try {
                 // 执行处理一个被调用方法
                 if (!doHandleOneCalleeMethod(startCalleeSimpleClassName, findMethodTaskElement, origTaskText)) {
@@ -323,6 +348,8 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
                 logger.error("error {} ", origTaskText, e);
                 // 记录执行失败的任务信息
                 recordTaskFail(origTaskText != null ? origTaskText : findMethodTaskElement.getFullMethod());
+            } finally {
+                queryStats.recordTask(System.nanoTime() - taskStartTime);
             }
         });
         return true;
@@ -344,8 +371,10 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
                 String startMethodName = JavaCG2ClassMethodUtil.getMethodNameFromFull(startCalleeFullMethod);
                 // 生成方法对应的调用链文件名
                 String outputFileName = chooseCallGraphFileName(startCalleeSimpleClassName, startMethodName, startCalleeMethodHash);
+                // 处理文件名超长（仅超长时截断并追加短HASH，避免完整路径超过Windows MAX_PATH导致文件创建失败）
+                outputFileName = JACGCallGraphFileUtil.limitCallGraphFileNameLength(outputFileName, currentOutputDirPath);
                 outputFilePath4Method = currentOutputDirPath + File.separator + outputFileName + JavaCG2Constants.EXT_TXT;
-                logger.info("当前方法输出的调用链文件名 {}", outputFilePath4Method);
+                logger.debug("当前方法输出的调用链文件名 {}", outputFilePath4Method);
 
                 // 记录生成调用链的方法与文件完整路径
                 recordCallGraphFilePath(startCalleeFullMethod, origTaskText, outputFilePath4Method);
@@ -356,7 +385,9 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
                     return true;
                 }
 
+                long fileOperStartTime = System.nanoTime();
                 callGraphWriter = JavaCG2FileUtil.genBufferedWriter(outputFilePath4Method);
+                queryStats.recordFileOper(System.nanoTime() - fileOperStartTime);
             }
             // 判断配置文件中是否已指定忽略当前方法
             if (ignoreCurrentMethodCall(null, null, startCalleeFullMethod, 0)) {
@@ -371,11 +402,13 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
             return false;
         } finally {
             if (callGraphWriter != null) {
+                long fileOperStartTime = System.nanoTime();
                 IOUtils.closeQuietly(callGraphWriter);
                 if (callGraphNumCounter.getCount() == 0) {
                     // 方法对应的调用链为空，修改调用链文件名为空文件
                     renameCallGraphFile2Empty(outputFilePath4Method);
                 }
+                queryStats.recordFileOper(System.nanoTime() - fileOperStartTime);
             }
         }
     }
@@ -393,7 +426,9 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
         methodCallLineStr.append(startCalleeFullMethod).append(JavaCG2Constants.NEW_LINE);
 
         // 生成起始被调用方法信息（包含方法注解信息、方法调用业务功能数据）
+        long rowGenStartTime = System.nanoTime();
         String startCalleeInfo = genCallerInfo(startMethodCallLineData4Ee);
+        queryStats.recordRowGen(System.nanoTime() - rowGenStartTime);
         if (startCalleeInfo == null) {
             return false;
         }
@@ -471,6 +506,8 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
         }
         String notFoundFileName = methodInfoInTask == null ? JACGCallGraphFileUtil.genNotFoundGraphFileName(calleeSimpleClassName) :
                 JACGCallGraphFileUtil.genNotFoundGraphFileName(calleeSimpleClassName, methodInfoInTask);
+        // 处理文件名超长（仅超长时截断并追加短HASH，避免完整路径超过Windows MAX_PATH导致文件创建失败）
+        notFoundFileName = JACGCallGraphFileUtil.limitCallGraphFileNameLength(notFoundFileName, currentOutputDirPath);
         String outputFilePath = currentOutputDirPath + File.separator + notFoundFileName;
         logger.info("生成代表任务中指定的类或方法不存在的文件 {} {} {}", calleeSimpleClassName, methodInfoInTask, outputFilePath);
         // 创建文件
@@ -609,7 +646,7 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
 
     // 打印当前的记录数量
     private void printCallTimes(int callGraphNum, String startCalleeFullMethod, ListAsStack<CallGraphNode4Callee> callGraphNode4CalleeStack, boolean printAll, int percentage) {
-        logger.info("方法调用数量达到 {} {}", callGraphNum, startCalleeFullMethod);
+        logger.debug("方法调用数量达到 {} {}", callGraphNum, startCalleeFullMethod);
         boolean exit = false;
         // 打印方法调用信息的栈中各个方法对应的调用方法数量
         int maxCallTimes = -1;
@@ -621,7 +658,7 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
                 // 假如当前的方法调用数量不到最大数量的1/n则结束
                 exit = true;
             }
-            logger.info("方法调用信息的栈的层级 {} 被调用方法 {} 直接或间接的调用方法数量 {}", i, currCallGraphNode4Callee.getCalleeFullMethod(), currCallGraphNode4Callee.getCallTimes());
+            logger.debug("方法调用信息的栈的层级 {} 被调用方法 {} 直接或间接的调用方法数量 {}", i, currCallGraphNode4Callee.getCalleeFullMethod(), currCallGraphNode4Callee.getCallTimes());
             if (exit) {
                 break;
             }
@@ -861,7 +898,8 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
                         .append(" ")
                         .append(callGraphNode4Callee.getCalleeFullMethod());
             }
-            logger.info("找到循环调用的方法\n{}", cycleCallLogInfo);
+            // 环调用日志降级为DEBUG（大库全量生成实测：密集图（如AOP代理链）上环检测日志量与边数同阶，INFO级别会写爆磁盘——2026-10-08实测38GB）
+            logger.debug("找到循环调用的方法\n{}", cycleCallLogInfo);
         }
 
         return cycleCallLevel;
@@ -889,22 +927,115 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
             }
         }
         if (callGraphInfo != null) {
+            long fileWriteStartTime = System.nanoTime();
             callGraphWriter.write(callGraphInfo.toString());
+            queryStats.recordFileWrite(System.nanoTime() - fileWriteStartTime);
         }
         methodCallLineData4EeList.clear();
     }
 
     // 查询当前节点的一个上层调用方法
     private WriteDbData4MethodCall queryOneCallerMethod(CallGraphNode4Callee callGraphNode4Callee) {
-        // 确定通过调用方法进行查询使用的SQL语句
-        String sql = chooseQueryByCalleeMethodSql(callGraphNode4Callee.getCallerMethodHash());
+        // 优先从批量缓存中取（不发起DB查询）
+        CallerBatchCache batchCache = callGraphNode4Callee.getCallerBatchCache();
+        WriteDbData4MethodCall cached = nextFromBatchCache(batchCache, callGraphNode4Callee);
+        if (cached != null) {
+            return cached;
+        }
 
+        // 缓存耗尽且已知无更多数据（上次批次返回不满）——直接返回null，不发起DB查询（消除空结果查询）
+        if (batchCache.isNoMore()) {
+            return null;
+        }
+
+        if (batchCache.isNeverQueried() && !calleeMethodHashWithEdgeSet.contains(callGraphNode4Callee.getCalleeMethodHash())) {
+            // 当前方法无任何上层调用边（无调用方）——预判无数据，不发DB查询（消除空结果首查询）
+            batchCache.markNoMore();
+            return null;
+        }
+
+        // 缓存耗尽但可能还有数据——发起批量DB查询（一次取BATCH_SIZE条，替代逐条查询）
+        long queryStartTime = System.nanoTime();
+        String sql = chooseQueryByCalleeMethodBatchSql(callGraphNode4Callee.getCallerMethodHash());
+        List<WriteDbData4MethodCall> batch;
         if (callGraphNode4Callee.getCallerMethodHash() == null) {
             // 第一次查询
-            return dbOperator.queryObject(sql, WriteDbData4MethodCall.class, callGraphNode4Callee.getCalleeMethodHash());
+            batch = dbOperator.queryList(sql, WriteDbData4MethodCall.class, callGraphNode4Callee.getCalleeMethodHash());
+        } else {
+            // 不是第一次查询
+            batch = dbOperator.queryList(sql, WriteDbData4MethodCall.class, callGraphNode4Callee.getCalleeMethodHash(), callGraphNode4Callee.getCallerMethodHash());
+        }
+        queryStats.recordQuery(callGraphNode4Callee.getCalleeMethodHash(), System.nanoTime() - queryStartTime, JavaCG2Util.isCollectionEmpty(batch));
+
+        // 设置批量缓存（批次不满时自动标记noMore）
+        batchCache.setBatch(batch, CALLER_QUERY_BATCH_SIZE);
+        return nextFromBatchCache(batchCache, callGraphNode4Callee);
+    }
+
+    // 从批量缓存中取下一条"调用方方法HASH与当前节点已消费的不相同"的边
+    // 保持与原逐条查询一致的语义：分页条件 caller_method_hash > 上次已消费HASH 会跳过同HASH的重复边（同一调用方在多个调用位置的边仅处理第一条）
+    // 批量查询结果按 caller_method_hash 排序，同HASH的边相邻，因此跳过与节点当前callerMethodHash相同的边即可
+    private WriteDbData4MethodCall nextFromBatchCache(CallerBatchCache batchCache, CallGraphNode4Callee callGraphNode4Callee) {
+        WriteDbData4MethodCall row;
+        while ((row = batchCache.next()) != null) {
+            String lastCallerMethodHash = callGraphNode4Callee.getCallerMethodHash();
+            if (lastCallerMethodHash == null || !lastCallerMethodHash.equals(row.getCallerMethodHash())) {
+                // 与已消费的调用方HASH不同（或尚未消费过），返回这条边
+                return row;
+            }
+            // 与已消费的调用方HASH相同——原逐条查询会跳过，这里同样跳过
+        }
+        return null;
+    }
+
+    // 一次性加载有上层调用边的被调用方法HASH集合（走 idx_mc_hash 索引覆盖扫描）
+    // 用于生成过程中的无调用方方法预判：不在集合中的方法无任何入边，可跳过注定为空的批量首查询
+    private boolean loadCalleeMethodHashWithEdgeSet() {
+        String sql = "select distinct " + DC.MC_CALLEE_METHOD_HASH + " from " +
+                DbTableInfoEnum.DTIE_METHOD_CALL.getTableName(dbOperator.getAppName(), dbOperator.getTableSuffix());
+        List<String> calleeMethodHashList = dbOperator.queryListOneColumn(sql, String.class);
+        if (calleeMethodHashList == null) {
+            logger.error("查询有上层调用边的被调用方法HASH失败");
+            return false;
+        }
+        calleeMethodHashWithEdgeSet = new HashSet<>(calleeMethodHashList.size());
+        calleeMethodHashWithEdgeSet.addAll(calleeMethodHashList);
+        logger.info("加载有上层调用边的被调用方法HASH数量 {}", calleeMethodHashWithEdgeSet.size());
+        return true;
+    }
+
+    // 确定批量查询调用方使用的SQL语句（limit BATCH_SIZE 替代 limit 1）
+    // 排序键补充 call_type、call_id（与索引 idx_mc_hash 的列顺序及主键一致）：
+    // H2 对 order by caller_method_hash 的同HASH重复边，limit 1 与 limit 100 两种查询形态返回的首行可能不同（实测不同），
+    // 显式指定完整排序键后结果顺序确定，且与原 limit 1 逐条查询选取的边一致（同HASH重复边中取索引顺序的第一条）
+    private String chooseQueryByCalleeMethodBatchSql(String callerMethodHash) {
+        if (callerMethodHash == null) {
+            // 第一次查询
+            SqlKeyEnum sqlKeyEnum = SqlKeyEnum.MC_QUERY_CALLER_BATCH1;
+            String sql = dbOperWrapper.getCachedSql(sqlKeyEnum);
+            if (sql == null) {
+                sql = "select " + chooseCallerColumns() +
+                        " from " + DbTableInfoEnum.DTIE_METHOD_CALL.getTableName() +
+                        " where " + DC.MC_CALLEE_METHOD_HASH + " = ?" +
+                        " order by " + DC.MC_CALLER_METHOD_HASH + ", " + DC.MC_CALL_TYPE + ", " + DC.MC_CALL_ID +
+                        " limit " + CALLER_QUERY_BATCH_SIZE;
+                sql = dbOperWrapper.cacheSql(sqlKeyEnum, sql);
+            }
+            return sql;
         }
         // 不是第一次查询
-        return dbOperator.queryObject(sql, WriteDbData4MethodCall.class, callGraphNode4Callee.getCalleeMethodHash(), callGraphNode4Callee.getCallerMethodHash());
+        SqlKeyEnum sqlKeyEnum = SqlKeyEnum.MC_QUERY_CALLER_BATCH2;
+        String sql = dbOperWrapper.getCachedSql(sqlKeyEnum);
+        if (sql == null) {
+            sql = "select " + chooseCallerColumns() +
+                    " from " + DbTableInfoEnum.DTIE_METHOD_CALL.getTableName() +
+                    " where " + DC.MC_CALLEE_METHOD_HASH + " = ?" +
+                    " and " + DC.MC_CALLER_METHOD_HASH + " > ?" +
+                    " order by " + DC.MC_CALLER_METHOD_HASH + ", " + DC.MC_CALL_TYPE + ", " + DC.MC_CALL_ID +
+                    " limit " + CALLER_QUERY_BATCH_SIZE;
+            sql = dbOperWrapper.cacheSql(sqlKeyEnum, sql);
+        }
+        return sql;
     }
 
     // 确定通过调用方法进行查询使用的SQL语句
@@ -947,7 +1078,8 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
         String callerClassName = JavaCG2ClassMethodUtil.getClassNameFromMethod(actualCallerFullMethod);
         String callerSimpleClassName = dbOperWrapper.querySimpleClassName(callerClassName);
 
-        StringBuilder callerInfo = new StringBuilder();
+        // 使用线程内复用的StringBuilder（微基准实测复用相对每行新建提速约3倍，行构造占任务耗时约15%）
+        StringBuilder callerInfo = getReusableLineStringBuilder();
         callerInfo.append(JACGCallGraphFileUtil.genOutputPrefix(methodCallLineData4Ee.getMethodCallLevel()));
 
         if (OutputDetailEnum.ODE_0 == outputDetailEnum) {
@@ -1055,7 +1187,9 @@ public class RunnerGenAllGraph4Callee extends AbstractRunnerGenAllCallGraph {
     @Override
     protected String genMethodCallLineStr(MethodCallLineData methodCallLineData) {
         MethodCallLineData4Ee methodCallLineData4Ee = (MethodCallLineData4Ee) methodCallLineData;
+        long rowGenStartTime = System.nanoTime();
         String callerMethodInfo = genCallerInfo(methodCallLineData4Ee);
+        queryStats.recordRowGen(System.nanoTime() - rowGenStartTime);
         if (methodCallLineData4Ee.isEntryMethod()) {
             return callerMethodInfo + JACGConstants.CALLEE_FLAG_ENTRY;
         }

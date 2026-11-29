@@ -2020,3 +2020,121 @@ _jacg_config\config.properties 配置文件中的 app.name 参数支持为空，
 - spring_di_field
 
 Spring 依赖注入字段信息
+## 1.52. (4.2.0)
+
+### 1.52.1. class_reference 数据库表增加引用位置列
+
+Jar兼容性检查A2引用位置分类（配合 java-callgraph2 4.1.0.1）：
+
+- class_reference / dup_class_reference 表增加 reference_position 列（多个位置以,分隔，取值 supertype/field_type/method_signature/annotation/method_body），_jacg_sql 对应建表语句同步修改
+- WriteDbData4ClassReference 增加 referencePosition 字段；WriteDbHandler4ClassReference（及子类处理重复同名类）按4列读取输出文件
+- 注意：已存在的数据库表不会被自动加列，需要重新写库（删除旧H2数据库文件后重新执行写库）才能使用引用位置列
+
+### 1.52.2. 兼容性检查结果文件增加引用位置列
+
+RunnerJarCompatibilityCheckFast 的结果文件（人工复核/链空汇总/全量）增加第9列“引用位置”，取自 class_reference 表的 reference_position 列
+
+### 1.52.3. 分层聚合与分析包增加引用位置
+
+- RunnerJarCompatibilityCheckTriage：决策单元聚合引用位置集合；2.结果分层统计与决策单元、5.预降噪与预降级单元汇总的表格增加“引用位置”列；人工确认清单“判定依据”包含引用位置
+- 建议定级（预填）增加A2判据（判据来自解析数据而非库知识）：
+  - 含超类/接口位置 → A?（链接期引用：类加载即失败必现，修复排序第一）
+  - 全部记录为注解引用 → C?（注解引用缺失：JVM加载期静默丢弃，确认注解是否被框架消费，如@PostConstruct）
+- CompatAnalysisPackGenerator：2.决策单元_带预取证.md 增加“引用位置”列
+
+### 1.52.4. 修复结果文件读取器的列数校验（A2引用位置列兼容）
+
+CompatResultReader.parse() 原按列数严格等于8校验结果文件行，与"引用位置"第9列冲突（每行被跳过，下游focused方法级深挖合并模式找不到任何决策单元记录）；改为列数下限校验（少于8列跳过，容忍列尾追加）
+
+### 1.52.5. focused可达性判定增加关键注解已知影响短路
+
+FocusedReachabilityAnalyzer.analyze() 入口短路：单元全部记录的缺失类命中关键注解（CompatibilityCriticalAnnotationEnum，如 javax/jakarta 的 @PostConstruct/@PreDestroy/@Resource）时，直接产出"已知影响"结论（注解类缺失=框架无法识别注解=被注解的自动执行方法不会执行），不再做方法级 BFS（注解消费方是框架反射，静态调用图必然零调用方，会被误判为死代码/降级）
+
+同时查询 focused 小库 method_annotation 列出使用该注解的受影响方法（新增 SqlKeyEnum.FRA_QUERY_METHODS_BY_ANNOTATION、ReachabilityVerdict.VERDICT_KNOWN_IMPACT、UsagePointReachability.END_TYPE_KNOWN_IMPACT）
+
+### 1.52.6. 决策单元噪音分类增加注解单元保护规则
+
+RunnerJarCompatibilityCheckTriage.classifyDecisionUnits() 新增优先级最高的规则：全部缺失类为注解引用（引用位置=annotation）且顶层入口类为项目类（入口类归属为应用jar，或入口类名匹配项目包前缀）时，不自动降噪/降级，保留在人工确认清单（入口类归属计算提前到噪音分类前，共用genEntryClassKindMap）
+
+保护场景：项目代码使用缺失注解=框架可能在运行时处理被注解方法，需人工确认而非自动降噪
+
+### 1.52.7. focused可达性判定增加条件装配守护检查
+
+FocusedReachabilityAnalyzer 框架入口终点依据生成时，查询终点方法的@ConditionalOnProperty/@Profile注解，命中时追加"⚠有条件装配守护"提示（不影响可达判定本身，由AI结合项目配置判断是否实际触发）
+
+### 1.52.8. 生成调用链提速
+
+- 批量缓存：生成调用链时对方法调用的查询改为批量取边（一次取100条替代逐条查询），消除约50%的空结果查询
+- 叶子方法预判：生成开始一次性加载有调用边的方法HASH集合，遍历时对无出边方法不再发起空结果查询（实测4Caller方向空结果首查询占查询总数85%）
+- 方法注解缓存：按方法HASH缓存注解查询结果，消除重复注解查询
+- 行字符串构造优化：线程内复用StringBuilder
+- javacg2并行解析线程数透传：配置参数 parse.thread.num 大于1时透传至java-callgraph2（完整模式实测大输入-16%）
+
+### 1.52.9. H2数据库写库后异步收缩
+
+- 写库完毕数据库关闭后，后台线程异步执行H2文件收缩（SHUTDOWN COMPACT），磁盘占用实测下降77%~99%
+- 新增配置参数 db.h2.compact（默认true，仅对执行过写操作、非只读、文件大于64MB的H2文件库生效）
+- 同JVM内数据库被重新打开时自动取消/等待收缩，JVM退出时等待正在执行的收缩完成
+
+### 1.52.10. 输出文件名超长治理
+
+- Windows MAX_PATH限制导致长方法签名文件名创建失败时，自动截断并追加短HASH保证唯一
+- 运行时探测当前环境路径长度上限（长路径支持时放宽，传统MAX_PATH 260环境收紧），仅超长时触发
+
+### 1.52.11. 兼容性检查误报规则层
+
+- 办法F：四类编译器产物噪音规则（动态代理类$$/access$与lambda$合成方法/枚举values与valueOf/桥接签名差异），命中降级到b.3结果文件不进入b.2人工复核
+- 办法G：catch守护自动标注（仅ClassNotFoundException/NoClassDefFoundError/LinkageError），利用method_catch表try区间数据，在b.1/b.2记录上标注疑似被守护
+- 签名变更明细：b.3桥接记录附带同类同名方法签名
+- 新增配置参数 compat.noise.rule（默认true）
+
+### 1.52.12. 兼容性检查新增结果文件
+
+- b.3.被调用方法为编译器产物（人工复核/链空汇总/全量）
+- c.3.被使用字段为编译期常量疑似
+
+修复既有缺陷：DupClassReferenceCheckHandler 写结果文件时缺少“@ConditionalOnClass注解属性”列（与文件表头列错位），已补齐空列对齐
+
+### 1.52.13. 兼容性检查配置拆分
+
+|增加或修改文件|文件路径|文件作用|
+|---|---|---|
+|增加|resources/_jacg_config/compat.properties|兼容性检查相关配置参数（ConfigCompatKeyEnum），独立配置文件|
+|修改|resources/_jacg_config/config.properties|移除 20 个 compat.* 配置参数|
+
+- 新增枚举 `com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum`，原 `ConfigKeyEnum` 中的 20 个 `compat.*` 参数迁出，参数 key 保持不变
+- `ConfigureWrapper` 的配置清理/打印、主配置文件名识别、允许的配置类名均加入新枚举；`RunnerWriteCallGraphFile`、`RunnerWriteDb`（Spring AOP 子进程）的配置导出包含 compat 文件
+- `JACGConfigBackfill` 新增“文件缺失时按模板创建”，避免旧配置目录缺少 compat.properties 时读取参数报错
+
+### 1.52.14. 无主库方法级检查的堆预检
+
+- 新增 `NoDbHeapEstimator`：按解析产物 method_info.txt 的方法数估算检查索引所需堆（固定 256MB + 1.28KB/方法，乘 1.5 安全系数）
+- 供调用方在索引加载前快速失败并提示建议 -Xmx，避免 OOM 后回退完整主库
+
+### 1.52.15. a.3 自动补写且只补重复同名类
+
+- `RunnerWriteDb`：class-only 模式下仅当解析产物存在重复同名类时才补写；无重复类时不补写（此时 a.3 必然为空）
+- `WriteDbHandler4MethodInfo` / `WriteDbHandler4FieldInfo` 增加类名过滤，只写重复同名类的 method_info/field_info
+- 291 jar 实测：补写 method_info 由 805,457 行降至 639 行，class-only 写库由约 +70s 降至约 +16s
+
+### 1.52.16. 兼容性检查结果严格文件对比
+
+- 新增 `CompatStrictDiffResult` 与 `CompatResultDiff.strictFileDiff(oldDir, newDir[, fileNameFilter])`
+- 逐文件字节级比较 .md/.tsv 结果文件（排除 0.分析总览、_jacg_*、xlsx/log），可发现 a.* 存在性、catch 守卫后缀、c.* 顺序等“缺失记录集合”口径看不到的差异
+
+### 1.52.17. 修复重复同名类信息写入时的空指针
+
+- `WriteDbHandler4DupClassInfo.genData()`：正常解析产物中 dup_class_info 的每个重复同名类在 class_info 中都有原始类记录；查询不到说明库中类信息不完整（如上次写库中断后本次因 jar 未变跳过写库），改为记录 ERROR 并抛出明确异常使写库失败，避免生成不完整的重复类/兼容性检查结果
+
+### 1.52.18. 兼容性检查配置参数精简与合并
+
+- 移除 `compat.method.call.analysis`、`compat.method.call.scope`、`compat.method.call.max.jar.num`、`compat.method.call.reach.depth.limit`
+- 无主库相关开关合并为 `compat.nodb.mode`（nodb / nodb-no-retain / db），替代 `compat.class.check.nodb`、`compat.method.check.nodb`、`compat.nodb.retain.parse`
+- `compat.class.trace.depth.limit` 更名为 `compat.trace.depth.limit`
+- 新增 `compat.focused.db.keep.num`（默认 3），控制 focused 方法级小库的保留数量
+- 最新参数清单以 `_jacg_all_config.md` 与 `_jacg_config/compat.properties` 为准
+
+### 1.52.19. 兼容性检查噪音规则增加直接引用保护
+
+- 决策单元降噪规则 3 增加条件：项目代码直接引用缺失类（`directProjectRefCount > 0`）时不自动降噪，保留在人工确认清单
+- 仅 lib jar 引用、且全部缺失类命中内置噪音规则时才自动降噪并分流到预降噪汇总

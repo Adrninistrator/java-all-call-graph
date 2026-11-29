@@ -1,0 +1,38 @@
+## 对应的枚举类名: ElConfigEnum.ECE_COMPATIBILITY_PROJECT_CLASS_SCOPE
+## （作用）指定项目类范围表达式
+## （作用）表达式执行结果为 true 代表项目类，false 代表依赖类
+## （作用）未配置有效表达式时使用内置结构识别（war/Spring Boot/目录/内嵌 lib/`/lib/`）；留空或仅保留注释均视为未配置
+## （作用）表达式非空时完全由表达式决定，不再叠加其他项目类配置
+## （表达式使用通用说明文档）请参考 _el_example/el_usage.md
+## （表达式字符串比较说明文档）请参考 _el_example/string_compare.md
+## （允许使用的变量）{变量名称} {变量类型} {变量描述} {变量值示例}
+## {jar_type} {String} {jar 类型：J/D/JIJ/FJ} {J}
+## {outer_jar_path} {String} {外层 jar/war 完整路径} {D:/app/apps/app.jar}
+## {outer_jar_name} {String} {外层 jar/war 文件名} {app.jar}
+## {outer_dir_path} {String} {外层 jar/war 所在目录完整路径} {D:/app/apps}
+## {outer_dir_name} {String} {外层 jar/war 所在目录名} {apps}
+## {inner_jar_path} {String} {内嵌 jar 路径} {BOOT-INF/lib/foo.jar}
+## {inner_jar_name} {String} {内嵌 jar 文件名} {foo.jar}
+## {inner_dir_name} {String} {内嵌 jar 所在目录名} {lib}
+## {class_path} {String} {类在 jar 中的路径} {BOOT-INF/classes/a/b/App.class}
+## {class_name} {String} {完整类名} {a.b.c.App}
+## {package_name} {String} {包名} {a.b.c}
+##
+## 示例 1：按目录名（thin jar）
+## string.equalsAny(outer_dir_name, 'apps', 'deploy')
+##
+## 示例 2：war / Spring Boot
+## string.endsWith(outer_jar_name, '.war')
+## || string.contains(class_path, 'WEB-INF/classes/')
+## || string.contains(class_path, 'BOOT-INF/classes/')
+##
+## 示例 3：组织内部包前缀
+## string.startsWithAny(class_name, 'a.b.c.', 'a.b.d.')
+##
+## 示例 4：Spring Boot 中的组织内部组件
+## string.contains(class_path, 'BOOT-INF/classes/')
+## || (jar_type == 'JIJ' && string.startsWith(inner_jar_path, 'BOOT-INF/lib/organization-internal-'))
+##
+## 示例 5：组织前缀 + 排除旧包
+## (string.startsWith(class_name, 'a.b.'))
+## && !string.startsWith(class_name, 'a.b.legacy.')

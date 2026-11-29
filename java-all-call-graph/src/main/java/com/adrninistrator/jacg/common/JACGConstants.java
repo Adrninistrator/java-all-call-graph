@@ -13,7 +13,7 @@ public class JACGConstants {
     public static final String DIR_OUTPUT_GRAPH_FOR_CALLER = "_jacg_o_er";
     public static final String DIR_OUTPUT_STACK = "_stack";
     public static final String DIR_OUTPUT_STACK_OTHER_FORMS = "_other_forms";
-    public static final String DIR_OUTPUT_JAR_COMPATIBILITY = "_jacg_jar_compatibility";
+    public static final String DIR_OUTPUT_JAR_COMPATIBILITY = "_jacg_o_jcc";
     public static final String DIR_KEYWORDS_NOT_FOUND = "_keywords_not_found";
     public static final String DIR_CALLEE_JAR_DIFF_SUMMARY = "_callee_jar_diff_summary";
     public static final String DIR_CALLER_JAR_DIFF_SUMMARY = "_caller_jar_diff_summary";
@@ -59,6 +59,17 @@ public class JACGConstants {
     public static final String FLAG_EMPTY = "!empty";
     public static final String FLAG_NOT_FOUND = "!not_found";
 
+    // 文件名被缩短时使用的标志（后接短HASH），与方法名中的合法字符不冲突
+    public static final String FLAG_SHORTENED_FILE_NAME = "~";
+    // 文件名缩短后追加的短HASH长度（十六进制字符数）
+    public static final int SHORTENED_FILE_NAME_HASH_LENGTH = 8;
+    /*
+        输出文件完整路径长度上限（探测到长路径支持时使用）
+        Windows MAX_PATH 为260；现代Windows开启长路径支持时实测约330（324字符路径可创建、334失败）
+        运行时探测与按文件类型的余量计算见 JACGCallGraphFileUtil.getOutputFilePathCap()
+     */
+    public static final int MAX_OUTPUT_FILE_PATH_LENGTH = 324;
+
     public static final String EMPTY_TXT = FLAG_EMPTY + JavaCG2Constants.EXT_TXT;
     public static final String EMPTY_MD = FLAG_EMPTY + JavaCG2Constants.EXT_MD;
     public static final String NOT_FOUND_TXT = FLAG_NOT_FOUND + JavaCG2Constants.EXT_TXT;
@@ -101,8 +112,9 @@ public class JACGConstants {
     public static final int NOTICE_LINE_NUM = 5000;
     // 批量写入数据库时每次插入的数量允许的最大值
     public static final int MAX_DB_INSERT_BATCH_SIZE = 50000;
-    // 数据库分页操作数量
-    public static final int DB_PAGE_HANDLE_SIZE = 1000;
+    // 数据库分页操作数量：实测（2026-10-06，10.4GB H2主库、403万条method_call）每页查询存在约2秒固定开销（与每页记录数基本无关），
+    // 页大小1000时纯分页查询总耗时为10000的9倍（300485条：617855ms vs 67322ms），加大页大小可近似线性减少分页查询次数
+    public static final int DB_PAGE_HANDLE_SIZE = 10000;
     public static final int DB_PAGE_HANDLE_SIZE_MINUS_1 = DB_PAGE_HANDLE_SIZE - 1;
     // 代表最后一次分页查询
     public static final int PAGE_QUERY_LAST = -1;
@@ -158,6 +170,9 @@ public class JACGConstants {
     public static final int ANNOTATION_COLUMN_NUM_WITHOUT_ATTRIBUTE_4 = 4;
 
     public static final String H2_PROTOCOL = "jdbc:h2:file:";
+
+    // H2数据库异步收缩的文件大小阈值（低于该值不收缩，小文件收益可忽略）
+    public static final long H2_COMPACT_MIN_FILE_SIZE = 64L * 1024 * 1024;
     public static final String H2_SCHEMA = "jacg";
     public static final String H2_FILE_EXT = ".mv.db";
 

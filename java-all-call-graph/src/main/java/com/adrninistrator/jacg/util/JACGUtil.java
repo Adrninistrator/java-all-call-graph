@@ -2,11 +2,13 @@ package com.adrninistrator.jacg.util;
 
 import com.adrninistrator.jacg.common.JACGCommonNameConstants;
 import com.adrninistrator.jacg.common.JACGConstants;
+import com.adrninistrator.jacg.compatibility.JarKindEnum;
 import com.adrninistrator.javacg2.common.JavaCG2Constants;
 import com.adrninistrator.javacg2.exceptions.JavaCG2RuntimeException;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -159,6 +161,25 @@ public class JACGUtil {
     public static String currentTime2() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmmssSSS");
         return sdf.format(new Date());
+    }
+
+    /**
+     * 判定jar文件完整路径的归属（应用jar/lib jar）
+     * 逻辑与 RunnerJarCompatibilityCheck.chooseProjectJarNumSet 一致：归一化 \ → / 后 contains("/lib/")
+     * 用于兼容性分析决策单元入口类身份标注等场景（见 prompt/依赖库兼容性问题分析优化/12 文^ §3.2）
+     *
+     * @param jarFullPath jar文件完整路径
+     * @return 归属；jarFullPath 为空或不含/lib/时返回 APP_JAR，包含时返回 LIB_JAR
+     */
+    public static JarKindEnum judgeJarKind(String jarFullPath) {
+        if (StringUtils.isBlank(jarFullPath)) {
+            // 路径为空时无法按路径判定，默认应用jar（与 chooseProjectJarNumSet 跳过空路径的行为不同：本方法需要返回确定的枚举值）
+            return JarKindEnum.APP_JAR;
+        }
+        if (jarFullPath.replace('\\', '/').contains("/lib/")) {
+            return JarKindEnum.LIB_JAR;
+        }
+        return JarKindEnum.APP_JAR;
     }
 
     private JACGUtil() {

@@ -1,14 +1,14 @@
 package com.adrninistrator.jacg.compatibility.handler;
 
-import com.adrninistrator.jacg.common.JACGCommonNameConstants;
 import com.adrninistrator.jacg.conf.ConfigureWrapper;
+import com.adrninistrator.jacg.compatibility.SkipCompiledProjectExpression;
 import com.adrninistrator.jacg.dboper.DbOperWrapper;
-import com.adrninistrator.jacg.dto.annotation.BaseAnnotationAttribute;
-import com.adrninistrator.jacg.dto.annotation.ListStringAnnotationAttribute;
-import com.adrninistrator.jacg.dto.annotation.OuterClassWithAnnotation;
 import com.adrninistrator.jacg.dto.compatibility.CompatibilityHandlerDto;
+import com.adrninistrator.jacg.dto.compatibility.UpstreamTraceResult;
 import com.adrninistrator.jacg.dto.writedb.WriteDbData4ClassInfo;
 import com.adrninistrator.jacg.dto.writedb.WriteDbData4JarInfo;
+import com.adrninistrator.jacg.dto.writedb.WriteDbData4MethodCall;
+import com.adrninistrator.jacg.el.manager.ElManager;
 import com.adrninistrator.jacg.handler.annotation.AnnotationHandler;
 import com.adrninistrator.jacg.handler.base.BaseHandler;
 import com.adrninistrator.jacg.handler.classes.ClassInfoHandler;
@@ -17,14 +17,18 @@ import com.adrninistrator.jacg.handler.field.FieldInfoHandler;
 import com.adrninistrator.jacg.handler.method.MethodInfoHandler;
 import com.adrninistrator.jacg.handler.methodcall.MethodCallHandler;
 import com.adrninistrator.javacg2.common.JavaCG2CommonNameConstants;
-import com.adrninistrator.javacg2.common.JavaCG2Constants;
+import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
-import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * @author adrninistrator
@@ -32,6 +36,8 @@ import java.util.Map;
  * @description: 检查被调用类、方法、字段的处理类基类
  */
 public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
+
+    private static final Logger logger = LoggerFactory.getLogger(BaseCompatibilityCheckHandler.class);
 
     protected final ClassInfoHandler classInfoHandler;
     protected final MethodInfoHandler methodInfoHandler;
@@ -42,14 +48,32 @@ public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
 
     protected List<DbOperWrapper> otherDbOperWrapperList;
     protected List<CompatibilityHandlerDto> compatibilityHandlerDtoList;
-    protected Map<String, Boolean> classNameExistsMap;
+
+    // 类存在性内存集合（init() 中一次性加载主库+环境库类名）
+    protected Set<String> allClassNameSet;
 
     protected String currentOutputDirPath;
 
     protected Map<Integer, WriteDbData4JarInfo> jarInfoMap;
 
+    // “本次会重新编译的项目类”跳过表达式（懒加载；未配置时为null）
+    private SkipCompiledProjectExpression skipCompiledProjectExpression;
+    private boolean skipCompiledProjectExpressionInitialized;
+    private final Map<String, Boolean> skipCompiledProjectCallerCache = new HashMap<>();
+
     public BaseCompatibilityCheckHandler(ConfigureWrapper configureWrapper) {
         super(configureWrapper);
+
+        classInfoHandler = new ClassInfoHandler(dbOperWrapper);
+        methodInfoHandler = new MethodInfoHandler(dbOperWrapper);
+        methodCallHandler = new MethodCallHandler(dbOperWrapper);
+        extendsImplHandler = new JACGExtendsImplHandler(dbOperWrapper);
+        fieldInfoHandler = new FieldInfoHandler(dbOperWrapper);
+        annotationHandler = new AnnotationHandler(dbOperWrapper);
+    }
+
+    public BaseCompatibilityCheckHandler(DbOperWrapper dbOperWrapper) {
+        super(dbOperWrapper);
 
         classInfoHandler = new ClassInfoHandler(dbOperWrapper);
         methodInfoHandler = new MethodInfoHandler(dbOperWrapper);
@@ -72,26 +96,100 @@ public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
                 compatibilityHandlerDtoList.add(new CompatibilityHandlerDto(otherClassInfoHandler, otherMethodInfoHandler, otherExtendsImplHandler, otherFieldInfoHandler));
             }
         }
+
+        /*
+            类存在性内存集合：
+            一次性加载主库+环境库的 class_info 类名，替代逐类查库，用于类级/方法级检查的存在性判断
+         */
+        Set<String> classNameSet = new HashSet<>();
+        for (CompatibilityHandlerDto compatibilityHandlerDto : compatibilityHandlerDtoList) {
+            classNameSet.addAll(compatibilityHandlerDto.getClassInfoHandler().queryAllClassName());
+        }
+        allClassNameSet = classNameSet;
+        logger.info("兼容性检查类存在性内存集合已加载，类数 {}", classNameSet.size());
+    }
+
+    /*
+        向上调用链入口类满足要求表达式（ECE_COMPATIBILITY_CHECK_ENTRY_CLASS）判定结果缓存
+        key: 入口类完整类名
+        value: 是否满足要求（同一入口类判定结果固定）
+     */
+    private final Map<String, Boolean> entryClassMatchCache = new HashMap<>();
+
+    // 是否配置了入口类表达式（null代表未初始化，首次判定时初始化）
+    private Boolean entryExpressionConfigured;
+
+    /**
+     * 生成向上调用链入口类满足要求的判定结果（写入结果文件的"入口类满足要求"列）
+     * 链为空（未追溯到项目类）时不执行表达式，返回链空；未配置表达式时返回未配置
+     *
+     * @param elManager    兼容性检查忽略EL管理器（null时不执行表达式）
+     * @param traceResult  向上追溯结果
+     * @return 满足 / 不满足 / 链空 / 未配置
+     */
+    protected String genEntryClassMatchResult(ElManager elManager, UpstreamTraceResult traceResult) {
+        if (!traceResult.isHit()) {
+            // 链为空（未追溯到项目类），不会被项目代码调用到
+            return "链空";
+        }
+        if (entryExpressionConfigured == null) {
+            entryExpressionConfigured = elManager != null && elManager.checkExistsJCCEntryExpression();
+        }
+        if (!entryExpressionConfigured) {
+            return "未配置";
+        }
+        String entryClassName = traceResult.getTopClassName();
+        Boolean cachedResult = entryClassMatchCache.get(entryClassName);
+        if (cachedResult == null) {
+            cachedResult = elManager.checkEntryJCCClassMatch(entryClassName);
+            entryClassMatchCache.put(entryClassName, cachedResult);
+        }
+        return cachedResult ? "满足" : "不满足";
+    }
+
+    /**
+     * 判断方法调用行的调用方是否属于“本次会重新编译的项目类”，命中时跳过该调用行。
+     * 只影响引用发起方；未配置 skip_compiled_project_scope.av 时恒为 false。
+     */
+    protected boolean isSkipCompiledProjectCaller(WriteDbData4MethodCall methodCall) {
+        if (methodCall == null) {
+            return false;
+        }
+        if (!skipCompiledProjectExpressionInitialized) {
+            skipCompiledProjectExpressionInitialized = true;
+            skipCompiledProjectExpression = SkipCompiledProjectExpression.from(configureWrapper, currentOutputDirPath);
+        }
+        if (skipCompiledProjectExpression == null || !skipCompiledProjectExpression.isConfigured()) {
+            return false;
+        }
+        String callerClassName = JavaCG2ClassMethodUtil.getClassNameFromMethod(methodCall.getCallerFullMethod());
+        Boolean cached = skipCompiledProjectCallerCache.get(callerClassName);
+        if (cached != null) {
+            return cached;
+        }
+        WriteDbData4JarInfo jarInfo = jarInfoMap == null ? null : jarInfoMap.get(methodCall.getCallerJarNum());
+        String classPath = "";
+        WriteDbData4ClassInfo classInfo = classInfoHandler.queryClassInfoByClassName(callerClassName);
+        if (classInfo != null) {
+            classPath = classInfo.getClassPathInJar();
+        }
+        boolean skip = skipCompiledProjectExpression.isSkipClass(
+                jarInfo == null ? "" : jarInfo.getJarType(),
+                jarInfo == null ? "" : jarInfo.getJarFullPath(),
+                jarInfo == null ? "" : jarInfo.getInnerJarPath(),
+                classPath, callerClassName);
+        skipCompiledProjectCallerCache.put(callerClassName, skip);
+        return skip;
     }
 
     // 检查指定的类是否存在
     protected boolean checkClassExists(String className) {
-        Boolean exists = classNameExistsMap.get(className);
-        if (exists != null) {
-            return exists;
+        // javacg2 新增的字段/方法类型引用会包含 void/原始类型/数组，这类不是“类”，不报缺失
+        if (com.adrninistrator.jacg.compatibility.nodb.CompatNoDbIndex.isPrimitiveOrArray(className)) {
+            return true;
         }
-
-        for (CompatibilityHandlerDto compatibilityHandlerDto : compatibilityHandlerDtoList) {
-            ClassInfoHandler tmpClassInfoHandler = compatibilityHandlerDto.getClassInfoHandler();
-            // 需要通过完整类名查询，因为不同的数据库中唯一类名可能不同
-            WriteDbData4ClassInfo classInfo = tmpClassInfoHandler.queryClassInfoByClassName(className);
-            if (classInfo != null) {
-                classNameExistsMap.put(className, Boolean.TRUE);
-                return true;
-            }
-        }
-        classNameExistsMap.put(className, Boolean.FALSE);
-        return false;
+        // 使用主库+环境库的类名集合直接判定（与逐库查询语义一致）
+        return allClassNameSet.contains(className);
     }
 
     /**
@@ -147,11 +245,8 @@ public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
      * @return
      */
     protected String queryConditionalOnClassValueStr(String className) {
-        List<String> valueList = queryConditionalOnClassValueList(className);
-        if (JavaCG2Util.isCollectionEmpty(valueList)) {
-            return "";
-        }
-        return StringUtils.join(valueList, JavaCG2Constants.FLAG_COMMA);
+        // 守护判定逻辑已抽为公用（AnnotationHandler.queryConditionalOnClassValueStr），此处委托以兼容原有子类调用
+        return annotationHandler.queryConditionalOnClassValueStr(className);
     }
 
     /**
@@ -161,34 +256,8 @@ public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
      * @return
      */
     protected List<String> queryConditionalOnClassValueList(String className) {
-        List<String> valueList = new ArrayList<>();
-        // 查询指定类上的注解
-        Map<String, BaseAnnotationAttribute> currentAnnotationAttributeMap = annotationHandler.queryAnnotationAttributes4Class(className,
-                JACGCommonNameConstants.SPRING_BOOT_CONDITIONAL_ON_CLASS);
-        handleConditionalOnClassValue(valueList, currentAnnotationAttributeMap);
-
-        // 查询指定类的外部类上的注解
-        List<OuterClassWithAnnotation> annotationAttributeList = annotationHandler.queryOuterClassesInfo(className, JACGCommonNameConstants.SPRING_BOOT_CONDITIONAL_ON_CLASS);
-        for (OuterClassWithAnnotation outerClassWithAnnotation : annotationAttributeList) {
-            handleConditionalOnClassValue(valueList, outerClassWithAnnotation.getAnnotationAttributeMap());
-        }
-        return valueList;
-    }
-
-    private void handleConditionalOnClassValue(List<String> valueList, Map<String, BaseAnnotationAttribute> annotationAttributeMap) {
-        if (annotationAttributeMap == null) {
-            return;
-        }
-        BaseAnnotationAttribute annotationAttributeValue = annotationAttributeMap.get(JACGCommonNameConstants.ANNOTATION_ATTRIBUTE_NAME_VALUE);
-        if (annotationAttributeValue instanceof ListStringAnnotationAttribute) {
-            ListStringAnnotationAttribute listStringAnnotationAttributeValue = (ListStringAnnotationAttribute) annotationAttributeValue;
-            valueList.addAll(listStringAnnotationAttributeValue.getAttributeList());
-        }
-        BaseAnnotationAttribute annotationAttributeName = annotationAttributeMap.get(JACGCommonNameConstants.ANNOTATION_ATTRIBUTE_NAME_NAME);
-        if (annotationAttributeName instanceof ListStringAnnotationAttribute) {
-            ListStringAnnotationAttribute listStringAnnotationAttributeName = (ListStringAnnotationAttribute) annotationAttributeName;
-            valueList.addAll(listStringAnnotationAttributeName.getAttributeList());
-        }
+        // 守护判定逻辑已抽为公用（AnnotationHandler.queryConditionalOnClassValueList），此处委托以兼容原有子类调用
+        return annotationHandler.queryConditionalOnClassValueList(className);
     }
 
     /**
@@ -203,10 +272,6 @@ public abstract class BaseCompatibilityCheckHandler extends BaseHandler {
 
     public void setOtherDbOperWrapperList(List<DbOperWrapper> otherDbOperWrapperList) {
         this.otherDbOperWrapperList = otherDbOperWrapperList;
-    }
-
-    public void setClassNameExistsMap(Map<String, Boolean> classNameExistsMap) {
-        this.classNameExistsMap = classNameExistsMap;
     }
 
     public void setCurrentOutputDirPath(String currentOutputDirPath) {

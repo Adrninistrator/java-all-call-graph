@@ -32,6 +32,8 @@ public class DC {
     public static final String CR_SIMPLE_CLASS_NAME = "simple_class_name";
     public static final String CR_REFERENCED_CLASS_NAME = "referenced_class_name";
     public static final String CR_REFERENCED_SIMPLE_CLASS_NAME = "referenced_simple_class_name";
+    // 引用位置（Jar兼容性检查A2：多个位置以,分隔，取值见ClassReferencePositionEnum：supertype/field_type/method_signature/annotation/method_body）
+    public static final String CR_REFERENCE_POSITION = "reference_position";
     public static final String CR_JAR_NUM = "jar_num";
 
     public static final String[] CLASS_REFERENCE_COLUMNS = {
@@ -40,6 +42,7 @@ public class DC {
             CR_SIMPLE_CLASS_NAME,
             CR_REFERENCED_CLASS_NAME,
             CR_REFERENCED_SIMPLE_CLASS_NAME,
+            CR_REFERENCE_POSITION,
             CR_JAR_NUM
     };
 

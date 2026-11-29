@@ -25,6 +25,9 @@ public class CallGraphNode4Callee {
     // 当前被调用方法的直接或间接的调用方法的数量
     private final JavaCG2Counter callTimes;
 
+    // 调用方边的批量缓存（消除逐行点查的空结果查询，见CallerBatchCache）
+    private final CallerBatchCache callerBatchCache = new CallerBatchCache();
+
     public CallGraphNode4Callee(String calleeMethodHash, String callerMethodHash, String calleeFullMethod, String calleeMethodReturnType) {
         this.calleeMethodHash = calleeMethodHash;
         this.callerMethodHash = callerMethodHash;
@@ -67,5 +70,9 @@ public class CallGraphNode4Callee {
 
     public void setCallerMethodHash(String callerMethodHash) {
         this.callerMethodHash = callerMethodHash;
+    }
+
+    public CallerBatchCache getCallerBatchCache() {
+        return callerBatchCache;
     }
 }

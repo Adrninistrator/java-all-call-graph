@@ -36,16 +36,21 @@ tasks.register('test_gen_jar', Jar) {
         include 'mybatis/**', 'xml_example/**'
         into 'resources/'
     }
-    doLast {
-        copy {
-            from "${buildDir}/test.jar"
-            into "${buildDir}/test_jar_1/"
-        }
-        copy {
-            from "${buildDir}/test.jar"
-            into "${buildDir}/test_jar_2/"
-        }
-    }
+    finalizedBy 'copy_test_jar_4_diff_1', 'copy_test_jar_4_diff_2'
+}
+
+/*
+    将test.jar复制到jar-diff测试使用的两个目录（独立Copy任务并声明输出）
+    不能放在test_gen_jar的doLast中：test_gen_jar因up-to-date被跳过时doLast不会执行，
+    目录缺失会导致TestRunnerGenJarDiffCallGraph*测试失败（2026-10-14门禁套件实测）
+ */
+tasks.register('copy_test_jar_4_diff_1', Copy) {
+    from "${buildDir}/test.jar"
+    into "${buildDir}/test_jar_1"
+}
+tasks.register('copy_test_jar_4_diff_2', Copy) {
+    from "${buildDir}/test.jar"
+    into "${buildDir}/test_jar_2"
 }
 
 // 将所有测试代码生成jar包

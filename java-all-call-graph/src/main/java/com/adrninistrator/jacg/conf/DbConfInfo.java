@@ -25,6 +25,8 @@ public class DbConfInfo {
     private int maxActive;
     private int dbInsertBatchSize;
     private boolean h2DbReadOnly = false;
+    // 写库完毕数据库关闭后是否异步执行H2文件收缩（db.h2.compact，默认true）
+    private boolean h2Compact = true;
 
     // equals不比较 slowQuerySwitch、slowQueryTime、slowQueryRowNum、maxActive、dbInsertBatchSize
     @Override
@@ -185,5 +187,13 @@ public class DbConfInfo {
 
     public void setH2DbReadOnly(boolean h2DbReadOnly) {
         this.h2DbReadOnly = h2DbReadOnly;
+    }
+
+    public boolean isH2Compact() {
+        return h2Compact;
+    }
+
+    public void setH2Compact(boolean h2Compact) {
+        this.h2Compact = h2Compact;
     }
 }

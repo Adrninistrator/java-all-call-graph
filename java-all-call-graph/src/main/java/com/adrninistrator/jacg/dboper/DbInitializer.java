@@ -84,6 +84,7 @@ public class DbInitializer {
             String dbH2FilePath = configureWrapper.getMainConfig(ConfigDbKeyEnum.CDKE_DB_H2_FILE_PATH);
             dbConfInfo.setDbH2FilePath(dbH2FilePath);
             dbConfInfo.setH2DbReadOnly(h2DbReadOnly);
+            dbConfInfo.setH2Compact(configureWrapper.getMainConfig(ConfigDbKeyEnum.CDKE_DB_H2_COMPACT));
         } else {
             String driverClassName = configureWrapper.getMainConfig(ConfigDbKeyEnum.CDKE_DB_DRIVER_NAME);
             String dbUrl = configureWrapper.getMainConfig(ConfigDbKeyEnum.CDKE_DB_URL);

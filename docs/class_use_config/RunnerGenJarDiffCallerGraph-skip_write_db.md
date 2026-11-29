@@ -8,27 +8,48 @@
 
 以下为各配置参数文件有使用的配置参数
 
-### 1.2.1. _jacg_config/config.properties
+### 1.2.1. _jacg_config/compat.properties
 
-#### 1.2.1.1. app.name
+#### 1.2.1.1. compat.output.excel
+
+- 参数说明
+
+```
+兼容性检查结果的文本文件是否同时转换为Excel文件
+自动化调用/MCP场景通常只需要Markdown/文本结果；关闭后可省去每个非空结果文件的转换耗时
+默认开启（与旧版行为一致）
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|否|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CKE_COMPAT_OUTPUT_EXCEL|
+
+### 1.2.2. _jacg_config/config.properties
+
+#### 1.2.2.1. app.name
 
 - 参数说明
 
 ```
 当前应用的调用关系写入数据库里的表名后缀
-使用 H2 数据库时，固定为“jacg”
-不能使用-作为分隔符，可使用_
+留空时使用固定表名 jacg_关键字（无后缀，便于跨项目复用与AI查询）
+非空时表名形如 jacg_关键字_app.name（用于多项目共享同一数据库时区分表名）
+不能包含字符-，可使用_
 ```
 
 |描述|内容|
 |---|---|
 |参数类型|String|
-|参数值是否必填|是|
+|参数值是否必填|否|
 |当前使用参数值|jar_diff_diff_same|
-|参数默认值|jacg|
+|参数默认值||
 |参数枚举名|CKE_APP_NAME|
 
-#### 1.2.1.2. call.graph.file.short.mode
+#### 1.2.2.2. call.graph.file.short.mode
 
 - 参数说明
 
@@ -45,13 +66,11 @@
 |参数默认值|false|
 |参数枚举名|CKE_CALL_GRAPH_FILE_SHORT_MODE|
 
-#### 1.2.1.3. call.graph.gen.json.caller
+#### 1.2.2.3. call.graph.gen.json.caller
 
 - 参数说明
 
-```
 生成向下的方法完整调用链文件时，是否输出JSON格式的方法完整调用链文件
-```
 
 |描述|内容|
 |---|---|
@@ -61,7 +80,24 @@
 |参数默认值|false|
 |参数枚举名|CKE_CALL_GRAPH_GEN_JSON_CALLER|
 
-#### 1.2.1.4. call.graph.output.detail
+#### 1.2.2.4. call.graph.gen.stats
+
+- 参数说明
+
+```
+生成调用链时是否开启查询打点统计（任务数/单行边查询次数与耗时/去重被展开方法数/边访问重复率），生成结束后输出统计摘要，用于提速决策
+关闭后无统计输出（大项目全量生成时去重方法集合有内存开销，可关闭）
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|否|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CKE_CALL_GRAPH_GEN_STATS|
+
+#### 1.2.2.5. call.graph.output.detail
 
 - 参数说明
 
@@ -81,7 +117,7 @@
 |参数默认值|1|
 |参数枚举名|CKE_CALL_GRAPH_OUTPUT_DETAIL|
 
-#### 1.2.1.5. call.graph.return.in.memory
+#### 1.2.2.6. call.graph.return.in.memory
 
 - 参数说明
 
@@ -98,12 +134,13 @@
 |参数默认值|false|
 |参数枚举名|CKE_CALL_GRAPH_RETURN_IN_MEMORY|
 
-#### 1.2.1.6. call.graph.write.to.file
+#### 1.2.2.7. call.graph.write.to.file
 
 - 参数说明
 
 ```
 生成方法完整调用链文件时，是否将调用链数据写入文件
+不能与 call.graph.return.in.memory 同时设置为false
 ```
 
 |描述|内容|
@@ -114,13 +151,11 @@
 |参数默认值|true|
 |参数枚举名|CKE_CALL_GRAPH_WRITE_TO_FILE|
 
-#### 1.2.1.7. db.insert.batch.size
+#### 1.2.2.8. db.insert.batch.size
 
 - 参数说明
 
-```
 批量写入数据库时每次插入的数量
-```
 
 |描述|内容|
 |---|---|
@@ -130,13 +165,11 @@
 |参数默认值|1000|
 |参数枚举名|CKE_DB_INSERT_BATCH_SIZE|
 
-#### 1.2.1.8. el.debug.mode
+#### 1.2.2.9. el.debug.mode
 
 - 参数说明
 
-```
 是否开启表达式执行调试模式，若开启会在应用日志中输出表达式执行时的详细信息
-```
 
 |描述|内容|
 |---|---|
@@ -146,13 +179,11 @@
 |参数默认值|false|
 |参数枚举名|CKE_EL_DEBUG_MODE|
 
-#### 1.2.1.9. el.ignore.data.max.line.num
+#### 1.2.2.10. el.ignore.data.max.line.num
 
 - 参数说明
 
-```
 EL表达式忽略数据文件的最大行数，默认10万行
-```
 
 |描述|内容|
 |---|---|
@@ -162,13 +193,11 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|100000|
 |参数枚举名|CKE_EL_IGNORE_DATA_MAX_LINE_NUM|
 
-#### 1.2.1.10. gen.call.graph.depth.limit
+#### 1.2.2.11. gen.call.graph.depth.limit
 
 - 参数说明
 
-```
-生成方法完整调用链文件时，允许生成的方法完整调用链深度限制，默认为0，小于等于0代表不限制
-```
+生成方法完整调用链文件时，允许生成的方法完整调用链深度限制，默认为0，小于等于0代表不限制，若需要限制请设置大于0的值
 
 |描述|内容|
 |---|---|
@@ -178,13 +207,11 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|0|
 |参数枚举名|CKE_GEN_CALL_GRAPH_DEPTH_LIMIT|
 
-#### 1.2.1.11. gen.call.graph.num.limit
+#### 1.2.2.12. gen.call.graph.num.limit
 
 - 参数说明
 
-```
-生成方法完整调用链文件时，每个方法允许生成的方法调用数量限制，默认为0，小于等于0代表不限制
-```
+生成方法完整调用链文件时，每个方法允许生成的方法调用数量限制，默认为0，小于等于0代表不限制，若需要限制请设置大于0的值
 
 |描述|内容|
 |---|---|
@@ -194,7 +221,7 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|0|
 |参数枚举名|CKE_GEN_CALL_GRAPH_NUM_LIMIT|
 
-#### 1.2.1.12. ignore.dup.callee.in.one.caller
+#### 1.2.2.13. ignore.dup.callee.in.one.caller
 
 - 参数说明
 
@@ -211,7 +238,7 @@ true: 忽略，false: 不忽略
 |参数默认值|false|
 |参数枚举名|CKE_IGNORE_DUP_CALLEE_IN_ONE_CALLER|
 
-#### 1.2.1.13. output.dir.flag
+#### 1.2.2.14. output.dir.flag
 
 - 参数说明
 
@@ -229,13 +256,13 @@ true: 忽略，false: 不忽略
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_DIR_FLAG|
 
-#### 1.2.1.14. output.dir.name
+#### 1.2.2.15. output.dir.name
 
 - 参数说明
 
 ```
 生成方法完整调用链文件的目录名
-非空时目录名使用当前参数值
+非空时优先使用本参数作为目录名，忽略 output.dir.flag
 默认为空，使用 output.dir.flag 参数说明的格式
 ```
 
@@ -247,7 +274,7 @@ true: 忽略，false: 不忽略
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_DIR_NAME|
 
-#### 1.2.1.15. output.root.path
+#### 1.2.2.16. output.root.path
 
 - 参数说明
 
@@ -264,13 +291,11 @@ true: 忽略，false: 不忽略
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_ROOT_PATH|
 
-#### 1.2.1.16. text.to.excel.width.px
+#### 1.2.2.17. text.to.excel.width.px
 
 - 参数说明
 
-```
 将生成的文本文件转换为 Excel 文件时的宽度像素
-```
 
 |描述|内容|
 |---|---|
@@ -280,7 +305,7 @@ true: 忽略，false: 不忽略
 |参数默认值|1920|
 |参数枚举名|CKE_TEXT_TO_EXCEL_WIDTH_PX|
 
-#### 1.2.1.17. thread.num
+#### 1.2.2.18. thread.num
 
 - 参数说明
 
@@ -297,9 +322,9 @@ true: 忽略，false: 不忽略
 |参数默认值|20|
 |参数枚举名|CKE_THREAD_NUM|
 
-### 1.2.2. _jacg_config/config_db.properties
+### 1.2.3. _jacg_config/config_db.properties
 
-#### 1.2.2.1. db.driver.name
+#### 1.2.3.1. db.driver.name
 
 - 参数说明
 
@@ -317,7 +342,25 @@ PostgreSQL 使用 org.postgresql.Driver
 |参数默认值|com.mysql.cj.jdbc.Driver|
 |参数枚举名|CDKE_DB_DRIVER_NAME|
 
-#### 1.2.2.2. db.h2.file.path
+#### 1.2.3.2. db.h2.compact
+
+- 参数说明
+
+```
+使用H2数据库时，写库完毕数据库关闭后是否在后台线程异步执行文件收缩（SHUTDOWN COMPACT）
+H2写入过程产生的空闲页不会即时回收，大批量写库后文件体积可达实际数据数倍（实测收缩后-87%），异步收缩不增加写库耗时
+仅对执行过写操作、非只读、文件大于阈值的H2文件库生效
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|是|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CDKE_DB_H2_COMPACT|
+
+#### 1.2.3.3. db.h2.file.path
 
 - 参数说明
 
@@ -338,29 +381,25 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|./build/jacg_h2db|
 |参数枚举名|CDKE_DB_H2_FILE_PATH|
 
-#### 1.2.2.3. db.password
+#### 1.2.3.4. db.password
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），密码
-```
 
 |描述|内容|
 |---|---|
 |参数类型|String|
 |参数值是否必填|否|
-|当前使用参数值|123456|
+|当前使用参数值||
 |参数默认值||
 |参数枚举名|CDKE_DB_PASSWORD|
 
-#### 1.2.2.4. db.table.suffix
+#### 1.2.3.5. db.table.suffix
 
 - 参数说明
 
-```
 数据库表后缀，默认使用空不需要指定
-```
 
 |描述|内容|
 |---|---|
@@ -370,7 +409,7 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_TABLE_SUFFIX|
 
-#### 1.2.2.5. db.url
+#### 1.2.3.6. db.url
 
 - 参数说明
 
@@ -385,49 +424,43 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |---|---|
 |参数类型|String|
 |参数值是否必填|否|
-|当前使用参数值|jdbc:mysql://127.0.0.1:3307/testdb?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true|
+|当前使用参数值|jdbc:mysql://x.x.x.x:3306/database?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true|
 |参数默认值|jdbc:mysql://x.x.x.x:3306/database?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true|
 |参数枚举名|CDKE_DB_URL|
 
-#### 1.2.2.6. db.use.h2
+#### 1.2.3.7. db.use.h2
 
 - 参数说明
 
-```
 是否使用H2数据库，true: 使用，false: 不使用
-```
 
 |描述|内容|
 |---|---|
 |参数类型|Boolean|
 |参数值是否必填|是|
-|当前使用参数值|false|
+|当前使用参数值|true|
 |参数默认值|true|
 |参数枚举名|CDKE_DB_USE_H2|
 
-#### 1.2.2.7. db.username
+#### 1.2.3.8. db.username
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），用户名
-```
 
 |描述|内容|
 |---|---|
 |参数类型|String|
 |参数值是否必填|否|
-|当前使用参数值|test|
+|当前使用参数值||
 |参数默认值||
 |参数枚举名|CDKE_DB_USERNAME|
 
-#### 1.2.2.8. slow.query.row.num
+#### 1.2.3.9. slow.query.row.num
 
 - 参数说明
 
-```
 数据库慢查询监控，查询结果数量阈值，查询结果数量大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -437,13 +470,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|5000|
 |参数枚举名|CDKE_SLOW_QUERY_ROW_NUM|
 
-#### 1.2.2.9. slow.query.switch
+#### 1.2.3.10. slow.query.switch
 
 - 参数说明
 
-```
 数据库慢查询监控开关，若开启，会在应用日志中打印慢查询相关信息，可搜索“出现慢查询”
-```
 
 |描述|内容|
 |---|---|
@@ -453,13 +484,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|true|
 |参数枚举名|CDKE_SLOW_QUERY_SWITCH|
 
-#### 1.2.2.10. slow.query.time
+#### 1.2.3.11. slow.query.time
 
 - 参数说明
 
-```
 数据库慢查询监控，时间阈值，单位为毫秒，查询耗时大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -469,17 +498,17 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|200|
 |参数枚举名|CDKE_SLOW_QUERY_TIME|
 
-### 1.2.3. 使用的不区分顺序的其他配置参数
+### 1.2.4. 使用的不区分顺序的其他配置参数
 
 未使用
 
-### 1.2.4. 使用的区分顺序的其他配置参数
+### 1.2.5. 使用的区分顺序的其他配置参数
 
 未使用
 
-### 1.2.5. 使用的表达式配置参数
+### 1.2.6. 使用的表达式配置参数
 
-#### 1.2.5.1. _jacg_jar_diff/jar_diff_gen_all_call_graph_ignore_caller.av
+#### 1.2.6.1. _jacg_jar_diff/jar_diff_gen_all_call_graph_ignore_caller.av
 
 - 配置文件枚举类名与常量名
 
@@ -503,6 +532,5 @@ JarDiff获得发生变化的方法向下的方法完整调用链时，指定发�
 - 当前使用参数值
 
 ```
-
 ```
 

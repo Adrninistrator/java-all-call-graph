@@ -12,6 +12,11 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +32,68 @@ public class JACGCallGraphFileUtil {
 
     // 方法完整调用链文件中，代表方法调用第0层级的标志
     private static final String CALL_FLAG_LEVEL_0 = JACGConstants.FLAG_LEFT_PARENTHESES + "0" + JACGConstants.FLAG_RIGHT_PARENTHESES;
+
+    // 文件名结尾的合法扩展名（1~5个字母或数字，如.txt/.md/.json）
+    private static final java.util.regex.Pattern FILE_NAME_EXT_PATTERN = java.util.regex.Pattern.compile("\\.[A-Za-z0-9]{1,5}$");
+
+    // 是否支持长路径的探测结果缓存（null代表还未探测）
+    private static volatile Boolean longPathSupported;
+
+    /*
+        获取输出文件完整路径长度上限
+        主文件名（无标志）预留 !empty 重命名后缀6、_json子目录6、安全余量；带标志的文件名仅留安全余量2
+     */
+    public static int getOutputFilePathCap(boolean mainFile) {
+        if (isLongPathSupported()) {
+            // 支持长路径：使用实测安全值（实测324字符路径可创建、334失败）
+            return JACGConstants.MAX_OUTPUT_FILE_PATH_LENGTH - (mainFile ? 8 : 2);
+        }
+        // 不支持长路径：按Windows MAX_PATH(260)计算
+        return 260 - (mainFile ? 8 : 2);
+    }
+
+    // 是否支持超过Windows MAX_PATH(260)的长路径（结果缓存，首次调用时探测一次）
+    private static boolean isLongPathSupported() {
+        Boolean supported = longPathSupported;
+        if (supported != null) {
+            return supported;
+        }
+        synchronized (JACGCallGraphFileUtil.class) {
+            if (longPathSupported != null) {
+                return longPathSupported;
+            }
+            longPathSupported = detectLongPathSupport();
+            logger.info("长路径支持探测结果: {}", longPathSupported);
+            return longPathSupported;
+        }
+    }
+
+    // 在系统临时目录创建一个超过MAX_PATH(260)的文件，探测当前环境是否支持长路径
+    private static boolean detectLongPathSupport() {
+        File tempDir = new File(System.getProperty("java.io.tmpdir"));
+        String probeFileName = "_jacg_long_path_probe_" + System.nanoTime() + "_";
+        // 使完整路径长度达到270（超过260，低于长路径环境实测可创建的324）
+        int nameLength = 270 - tempDir.getPath().length() - 1 - probeFileName.length() - JavaCG2Constants.EXT_TXT.length();
+        if (nameLength < 1) {
+            // 临时目录路径过长，无法构造有效探测文件名，按不支持长路径处理
+            return false;
+        }
+        StringBuilder stringBuilder = new StringBuilder(probeFileName);
+        for (int i = 0; i < nameLength; i++) {
+            stringBuilder.append('x');
+        }
+        File probeFile = new File(tempDir, stringBuilder.toString() + JavaCG2Constants.EXT_TXT);
+        try {
+            Files.createFile(probeFile.toPath());
+            return probeFile.exists();
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (!probeFile.delete()) {
+                probeFile.deleteOnExit();
+            }
+        }
+    }
 
     private static final Map<Integer, String> OUTPUT_FLAG_MAP = new ConcurrentHashMap<>();
 
@@ -123,6 +190,117 @@ public class JACGCallGraphFileUtil {
      */
     public static String genNotFoundGraphFileName(String taskInfo) {
         return JACGClassMethodUtil.genSafeMethodName(taskInfo) + JACGConstants.NOT_FOUND_TXT;
+    }
+
+    /**
+     * 限制调用链输出文件名的长度，避免文件完整路径超过Windows MAX_PATH（260）导致文件创建失败
+     * <p>
+     * 完整路径长度上限：主文件名取 MAX_OUTPUT_FILE_PATH_LENGTH（252，已含 !empty 重命名、_json 子目录及安全余量）；
+     * 带 !empty / !not_found 标志的文件名取 MAX_OUTPUT_FILE_PATH_LENGTH_MARKER（258，不再追加后缀）
+     * 输入文件名不包含扩展名时（主文件名由调用处在其后追加.txt），预留 .txt 的长度
+     * <p>
+     * 仅当文件名超过计算出的长度上限时才处理，未超长时原样返回，对现有正常长度的文件名无影响。
+     * 超长时进行确定性缩短，规则如下：
+     * - 保留文件名第1列（类名）与最后1列（方法HASH+长度）不被截断，@分隔的列数不变，保证 getMethodHashFromFileName() 等按列解析的逻辑不受影响
+     * - 在中间列（方法签名）内截断，追加 ~{原文件名的短HASH}（8位十六进制），保证缩短后的文件名仍然唯一
+     * - 保留文件扩展名与 !empty / !not_found 标志
+     * - 假如类名列自身超长（极端场景），回退为 短HASH+标志+扩展名 的最短形式
+     *
+     * @param fileName      文件名（不含输出目录，可包含扩展名）
+     * @param outputDirPath 输出目录路径（文件名之前的目录部分，可为空；不需要以分隔符结尾）
+     * @return 未超长时返回原文件名；超长时返回缩短后的文件名
+     */
+    public static String limitCallGraphFileNameLength(String fileName, String outputDirPath) {
+        if (StringUtils.isBlank(fileName)) {
+            return fileName;
+        }
+
+        /*
+            分离扩展名（仅识别结尾的合法扩展名，如.txt/.md/.json，避免方法签名或类名中的.被误判）
+            输入文件名不包含扩展名时（主文件名由调用处在其后追加.txt），需要按.txt的长度预留
+         */
+        String ext = "";
+        java.util.regex.Matcher extMatcher = FILE_NAME_EXT_PATTERN.matcher(fileName);
+        if (extMatcher.find()) {
+            ext = extMatcher.group();
+        }
+        String nameWithoutExt = ext.isEmpty() ? fileName : fileName.substring(0, fileName.length() - ext.length());
+
+        // 分离 !empty / !not_found 标志（位于扩展名之前）
+        String marker = "";
+        if (StringUtils.endsWith(nameWithoutExt, JACGConstants.FLAG_EMPTY)) {
+            marker = JACGConstants.FLAG_EMPTY;
+            nameWithoutExt = nameWithoutExt.substring(0, nameWithoutExt.length() - marker.length());
+        } else if (StringUtils.endsWith(nameWithoutExt, JACGConstants.FLAG_NOT_FOUND)) {
+            marker = JACGConstants.FLAG_NOT_FOUND;
+            nameWithoutExt = nameWithoutExt.substring(0, nameWithoutExt.length() - marker.length());
+        }
+
+        /*
+            完整路径长度上限：通过运行时探测确定
+            - 探测到支持长路径（现代Windows开启LongPathsEnabled等）：取实测安全值324（实测324可创建、334失败），避免把本可正常创建的文件名误判为超长
+            - 未探测到（传统MAX_PATH 260环境）：主文件名取252（留 !empty 重命名后缀6、_json 子目录6、安全余量），带标志的文件名取258（不再追加后缀）
+            完整路径 = 输出目录 + 1个分隔符 + 文件名（输入不含扩展名时，调用处之后还要追加.txt）
+         */
+        int dirLength = StringUtils.isEmpty(outputDirPath) ? 0 : outputDirPath.length() + 1;
+        int assumedExtLength = ext.isEmpty() ? JavaCG2Constants.EXT_TXT.length() : 0;
+        int maxPathLength = getOutputFilePathCap(StringUtils.isEmpty(marker));
+        // 缩短后返回的文件名长度上限
+        int maxFileNameLength = maxPathLength - dirLength - assumedExtLength;
+        if (fileName.length() <= maxFileNameLength) {
+            // 未超长，不需要处理
+            return fileName;
+        }
+
+        // 原文件名的短HASH，用于保证缩短后的文件名唯一
+        String shortHash = genShortHash(fileName);
+
+        /*
+            保留文件名的最后1列（@分隔，即方法HASH+长度）不截断
+            带 !empty / !not_found 标志的文件名不存在按列解析的需要，不需要保留最后1列
+            通过 getMethodHashFromFileName() 解析文件名时，要求@分隔后列数为1或3，见对应方法说明
+         */
+        int lastIndexAt = nameWithoutExt.lastIndexOf(JACGConstants.FLAG_AT);
+        String lastColumn = (StringUtils.isEmpty(marker) && lastIndexAt >= 0) ? nameWithoutExt.substring(lastIndexAt) : "";
+
+        // 计算截断后的前缀长度（返回的文件名 = 前缀 + ~短HASH + 最后1列 + 标志 + 扩展名，长度不超过maxFileNameLength）
+        int hashPartLength = JACGConstants.FLAG_SHORTENED_FILE_NAME.length() + JACGConstants.SHORTENED_FILE_NAME_HASH_LENGTH;
+        int cutLength = maxFileNameLength - ext.length() - marker.length() - hashPartLength - lastColumn.length();
+        if (StringUtils.isEmpty(marker) && lastIndexAt >= 0 && cutLength > lastIndexAt) {
+            // 不带标志的文件名需要保留最后1列（方法HASH+长度），截断点需要落在最后1列之前
+            cutLength = lastIndexAt;
+        }
+        if (cutLength < 1) {
+            // 长度上限太小（输出目录过长），或类名列自身超长，使用最短形式
+            logger.info("文件名超过长度上限，使用最短形式 原文件名长度 {} 上限 {} {}", fileName.length(), maxFileNameLength, fileName);
+            return shortHash + lastColumn + marker + ext;
+        }
+        int firstIndexAt = nameWithoutExt.indexOf(JACGConstants.FLAG_AT);
+        if (firstIndexAt >= 0 && cutLength <= firstIndexAt) {
+            // 截断点会落在第1列（类名）内，不满足按列解析的要求，使用最短形式
+            logger.info("文件名超过长度上限，截断点会落在类名列内，使用最短形式 原文件名长度 {} 上限 {} {}", fileName.length(), maxFileNameLength, fileName);
+            return shortHash + lastColumn + marker + ext;
+        }
+
+        String newFileName = nameWithoutExt.substring(0, cutLength) + JACGConstants.FLAG_SHORTENED_FILE_NAME + shortHash + lastColumn + marker + ext;
+        logger.info("文件名超过长度上限，已缩短并追加短HASH 原文件名长度 {} 上限 {} 新文件名 {}", fileName.length(), maxFileNameLength, newFileName);
+        return newFileName;
+    }
+
+    // 生成字符串的短HASH（8位十六进制，取MD5前4字节），用于缩短后的文件名保证唯一
+    private static String genShortHash(String data) {
+        try {
+            MessageDigest messageDigest = MessageDigest.getInstance("MD5");
+            byte[] digest = messageDigest.digest(data.getBytes(StandardCharsets.UTF_8));
+            StringBuilder stringBuilder = new StringBuilder(JACGConstants.SHORTENED_FILE_NAME_HASH_LENGTH);
+            for (int i = 0; i < 4; i++) {
+                stringBuilder.append(String.format("%02x", digest[i]));
+            }
+            return stringBuilder.toString();
+        } catch (NoSuchAlgorithmException e) {
+            logger.error("生成短HASH失败 ", e);
+            throw new JavaCG2RuntimeException("生成短HASH失败");
+        }
     }
 
     /**

@@ -5,6 +5,7 @@ import com.adrninistrator.jacg.annotation.formatter.SpringMvcRequestMappingForma
 import com.adrninistrator.jacg.annotation.formatter.SpringTransactionalFormatter;
 import com.adrninistrator.jacg.common.JACGConstants;
 import com.adrninistrator.jacg.common.enums.OutputDetailEnum;
+import com.adrninistrator.jacg.conf.enums.ConfigCompatKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigDbKeyEnum;
 import com.adrninistrator.jacg.conf.enums.ConfigKeyEnum;
 import com.adrninistrator.jacg.conf.enums.OtherConfigFileUseListEnum;
@@ -209,6 +210,7 @@ public class ConfigureWrapper extends BaseConfigureWrapper {
     public void useDefaultEmptyConfig() {
         clearMainConfigs(ConfigKeyEnum.values());
         clearMainConfigs(ConfigDbKeyEnum.values());
+        clearMainConfigs(ConfigCompatKeyEnum.values());
         clearOtherConfigUseList(OtherConfigFileUseListEnum.values());
         clearOtherConfigUseSet(OtherConfigFileUseSetEnum.values());
         // 添加所有预置的扩展类
@@ -224,6 +226,7 @@ public class ConfigureWrapper extends BaseConfigureWrapper {
     protected void customPrintConfigInfo(MarkdownWriter markdownWriter, boolean printAllConfigInfo) throws IOException {
         printMainConfigInfo(markdownWriter, ConfigKeyEnum.values(), printAllConfigInfo);
         printMainConfigInfo(markdownWriter, ConfigDbKeyEnum.values(), printAllConfigInfo);
+        printMainConfigInfo(markdownWriter, ConfigCompatKeyEnum.values(), printAllConfigInfo);
 
         // 打印Set格式的其他配置参数
         printOtherSetConfigInfo(markdownWriter, OtherConfigFileUseSetEnum.values(), printAllConfigInfo);
@@ -240,6 +243,9 @@ public class ConfigureWrapper extends BaseConfigureWrapper {
     protected String getMainConfigSCNFromFile(String mainConfigFile) {
         if (ConfigKeyEnum.values()[0].getFileName().equals(mainConfigFile)) {
             return ConfigKeyEnum.class.getSimpleName();
+        }
+        if (ConfigCompatKeyEnum.values()[0].getFileName().equals(mainConfigFile)) {
+            return ConfigCompatKeyEnum.class.getSimpleName();
         }
         return ConfigDbKeyEnum.class.getSimpleName();
     }
@@ -264,6 +270,7 @@ public class ConfigureWrapper extends BaseConfigureWrapper {
         return new String[]{
                 ConfigKeyEnum.class.getName(),
                 ConfigDbKeyEnum.class.getName(),
+                ConfigCompatKeyEnum.class.getName(),
                 OtherConfigFileUseListEnum.class.getName(),
                 OtherConfigFileUseSetEnum.class.getName(),
                 ElConfigEnum.class.getName()
@@ -293,8 +300,11 @@ public class ConfigureWrapper extends BaseConfigureWrapper {
 
     // 使用H2数据库文件，app.name留空，表名固定为 jacg_关键字（无后缀），便于跨项目复用与AI查询
     public void useEmptyAppNameH2Db() {
-        logger.info("使用H2数据库时，{}留空，表名固定为 jacg_关键字", ConfigKeyEnum.CKE_APP_NAME.genConfigUsage());
+        logger.info("使用H2数据库时，{}留空、{}留空，表名固定为 jacg_关键字",
+                ConfigKeyEnum.CKE_APP_NAME.genConfigUsage(), ConfigDbKeyEnum.CDKE_DB_TABLE_SUFFIX.genConfigUsage());
         setMainConfig(ConfigKeyEnum.CKE_APP_NAME, "");
+        // 兼容性检查/类级/环境库/focused 库均要求固定表名；显式清空表后缀，避免项目配置中的 db.table.suffix 生效
+        setMainConfig(ConfigDbKeyEnum.CDKE_DB_TABLE_SUFFIX, "");
         setMainConfig(ConfigDbKeyEnum.CDKE_DB_USE_H2, Boolean.TRUE.toString());
     }
 

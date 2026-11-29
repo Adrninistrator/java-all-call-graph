@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS jacg_method_call_info{appName} (
   array_collection_seq int NOT NULL COMMENT '数组值组合序号，从0开始，非数组时为-1',
   array_dimensions int NOT NULL COMMENT '数组维度，从1开始，非数组时为0',
   array_index varchar(100) DEFAULT NULL COMMENT '数组下标，逗号分隔，如"0"、"0,1"、"0,1,2"',
-  value_type varchar(30) DEFAULT NULL COMMENT '值的类型，含义参考 JavaCG2ConstantTypeEnum 类',
+  value_type varchar(255) DEFAULT NULL COMMENT '值的类型，含义参考 JavaCG2ConstantTypeEnum 类；实际写入方法参数声明类型，或参数类型为Object/CharSequence时参数对象的实际类型',
   the_value text COLLATE utf8mb4_bin NOT NULL COMMENT '对应的值',
   caller_method_hash varchar(32) NOT NULL COMMENT '调用方，方法hash+字节数',
   PRIMARY KEY (record_id),

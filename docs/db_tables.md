@@ -116,6 +116,7 @@ jacg_class_reference
 |simple_class_name|VARCHAR|300|引用的唯一类名|
 |referenced_class_name|VARCHAR|300|被引用的完整类名|
 |referenced_simple_class_name|VARCHAR|300|被引用的唯一类名|
+|reference_position|VARCHAR|100|引用位置（多个以,分隔）：supertype=超类/接口，field_type=字段类型，method_signature=方法签名，annotation=注解，method_body=方法体|
 |jar_num|INT|10|类所在的jar文件序号|
 
 # 7. jacg_class_signature_generics_type 类的签名中的泛型信息
@@ -193,6 +194,7 @@ jacg_dup_class_reference
 |simple_class_name|VARCHAR|300|引用的唯一类名|
 |referenced_class_name|VARCHAR|300|被引用的完整类名|
 |referenced_simple_class_name|VARCHAR|300|被引用的唯一类名|
+|reference_position|VARCHAR|100|引用位置（多个以,分隔）：supertype=超类/接口，field_type=字段类型，method_signature=方法签名，annotation=注解，method_body=方法体|
 |jar_num|INT|10|类所在的jar文件序号|
 
 # 11. jacg_dup_field_info 重复同名类的字段信息表
@@ -639,7 +641,29 @@ jacg_method_argument
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 29. jacg_method_call_info 方法调用信息表
+# 29. jacg_method_call_field_actual_type 方法调用被调用对象为非静态字段时的实际类型（运行时多态）表
+
+- 表名前缀
+
+jacg_method_call_field_actual_type
+
+- 注释
+
+方法调用被调用对象为非静态字段时的实际类型（运行时多态）表
+
+|字段名|字段类型|字段大小|字段注释|
+|---|---|---|---|
+|record_id|INT|10|记录id，从1开始|
+|caller_simple_class_name|VARCHAR|300|调用方唯一类名（完整类名或简单类名）|
+|caller_class_name|VARCHAR|300|调用方完整类名|
+|caller_method_name|VARCHAR|300|调用方方法名|
+|caller_full_method|VARCHAR|500|调用方，完整方法（类名+方法名+参数）|
+|caller_line_number|INT|10|方法调用指令对应的代码行号|
+|field_type|VARCHAR|255|被调用方字段声明类型|
+|field_name|VARCHAR|200|被调用方字段名称|
+|field_actual_type|VARCHAR|255|被调用方字段实际类型（运行时多态，与声明类型不同才记录）|
+
+# 30. jacg_method_call_info 方法调用信息表
 
 - 表名前缀
 
@@ -660,11 +684,11 @@ jacg_method_call_info
 |array_collection_seq|INT|10|数组值组合序号，从0开始，非数组时为-1|
 |array_dimensions|INT|10|数组维度，从1开始，非数组时为0|
 |array_index|VARCHAR|100|数组下标，逗号分隔，如"0"、"0,1"、"0,1,2"|
-|value_type|VARCHAR|30|值的类型，含义参考 JavaCG2ConstantTypeEnum 类|
+|value_type|VARCHAR|255|值的类型，含义参考 JavaCG2ConstantTypeEnum 类；实际写入方法参数声明类型，或参数类型为Object/CharSequence时参数对象的实际类型|
 |the_value|TEXT|65535|对应的值|
 |caller_method_hash|VARCHAR|32|调用方，方法hash+字节数|
 
-# 30. jacg_method_call_method_call_return 方法调用使用方法调用返回值信息表
+# 31. jacg_method_call_method_call_return 方法调用使用方法调用返回值信息表
 
 - 表名前缀
 
@@ -688,7 +712,7 @@ jacg_method_call_method_call_return
 |callee_full_method|TEXT|65535|被调用方，完整方法（类名+方法名+参数）|
 |callee_return_type|VARCHAR|255|被调用方，方法返回类型，包含数组标志|
 
-# 31. jacg_method_call_non_static_field 方法调用使用非静态字段信息表
+# 32. jacg_method_call_non_static_field 方法调用使用非静态字段信息表
 
 - 表名前缀
 
@@ -711,7 +735,7 @@ jacg_method_call_non_static_field
 |class_name|VARCHAR|300|非静态字段所在类完整类名|
 |field_type|VARCHAR|255|非静态字段类型|
 
-# 32. jacg_method_call_raw_callee 方法调用被调用对象的原始类型表
+# 33. jacg_method_call_raw_callee 方法调用被调用对象的原始类型表
 
 - 表名前缀
 
@@ -726,7 +750,7 @@ jacg_method_call_raw_callee
 |call_id|INT|10|方法调用序号，从1开始|
 |raw_callee_class_name|VARCHAR|300|原始的被调用完整类名|
 
-# 33. jacg_method_call_static_field_mcr 方法调用（的被调用对象或参数）中使用静态字段的方法调用返回值信息表
+# 34. jacg_method_call_static_field_mcr 方法调用（的被调用对象或参数）中使用静态字段的方法调用返回值信息表
 
 - 表名前缀
 
@@ -753,7 +777,7 @@ jacg_method_call_static_field_mcr
 |callee_full_method|TEXT|65535|被调用方（静态字段所在类），完整方法（类名+方法名+参数）|
 |callee_return_type|VARCHAR|255|被调用方（静态字段所在类），方法返回类型，包含数组标志|
 
-# 34. jacg_method_call_static_field 方法调用使用静态字段信息表
+# 35. jacg_method_call_static_field 方法调用使用静态字段信息表
 
 - 表名前缀
 
@@ -776,7 +800,7 @@ jacg_method_call_static_field
 |class_name|VARCHAR|300|静态字段所在类完整类名|
 |field_type|VARCHAR|255|静态字段类型|
 
-# 35. jacg_method_call 方法调用关系表
+# 36. jacg_method_call 方法调用关系表
 
 - 表名前缀
 
@@ -810,7 +834,7 @@ jacg_method_call
 |callee_jar_num|INT|10|被调用方法jar文件序号|
 |description|VARCHAR|255|描述信息，默认为空|
 
-# 36. jacg_method_catch 方法的catch信息
+# 37. jacg_method_catch 方法的catch信息
 
 - 表名前缀
 
@@ -842,7 +866,7 @@ jacg_method_catch
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 37. jacg_method_finally 方法的finally信息
+# 38. jacg_method_finally 方法的finally信息
 
 - 表名前缀
 
@@ -866,7 +890,7 @@ jacg_method_finally
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 38. jacg_method_info 方法的信息表
+# 39. jacg_method_info 方法的信息表
 
 - 表名前缀
 
@@ -894,7 +918,7 @@ jacg_method_info
 |method_instructions_hash|VARCHAR|32|方法指令的HASH值（MD5），可能为空字符串|
 |jar_num|INT|10|方法所在的jar文件序号|
 
-# 39. jacg_method_line_number 方法代码行号信息表
+# 40. jacg_method_line_number 方法代码行号信息表
 
 - 表名前缀
 
@@ -915,7 +939,7 @@ jacg_method_line_number
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 40. jacg_method_return_arg_seq 方法返回值对应的方法参数序号信息表
+# 41. jacg_method_return_arg_seq 方法返回值对应的方法参数序号信息表
 
 - 表名前缀
 
@@ -934,7 +958,7 @@ jacg_method_return_arg_seq
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 |equivalent_conversion|TINYINT|3|是否返回等值转换前的方法参数，1:是，0:否|
 
-# 41. jacg_method_return_call_id 方法返回值对应的方法调用序号信息表
+# 42. jacg_method_return_call_id 方法返回值对应的方法调用序号信息表
 
 - 表名前缀
 
@@ -953,7 +977,7 @@ jacg_method_return_call_id
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 |equivalent_conversion|TINYINT|3|是否返回等值转换前的方法调用，1:是，0:否|
 
-# 42. jacg_method_return_const_value 方法返回的常量值（含null）
+# 43. jacg_method_return_const_value 方法返回的常量值（含null）
 
 - 表名前缀
 
@@ -968,12 +992,12 @@ jacg_method_return_const_value
 |record_id|INT|10|记录id，从1开始|
 |method_hash|VARCHAR|32|方法hash+字节数|
 |seq|INT|10|某个方法返回的常量值序号，从0开始|
-|const_type|VARCHAR|30|常量类型，含义参考 JavaCG2ConstantTypeEnum 类|
+|const_type|VARCHAR|255|常量类型，含义参考 JavaCG2ConstantTypeEnum 类（枚举名，长度本不超过30；列宽保留255为历史加宽，无害）|
 |const_value|TEXT|65535|常量的值|
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 43. jacg_method_return_field_info 方法返回的字段（含枚举）
+# 44. jacg_method_return_field_info 方法返回的字段（含枚举）
 
 - 表名前缀
 
@@ -999,7 +1023,7 @@ jacg_method_return_field_info
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 44. jacg_method_return_generics_type 方法返回泛型类型
+# 45. jacg_method_return_generics_type 方法返回泛型类型
 
 - 表名前缀
 
@@ -1026,7 +1050,7 @@ jacg_method_return_generics_type
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 45. jacg_method_throw 方法中throw的异常信息
+# 46. jacg_method_throw 方法中throw的异常信息
 
 - 表名前缀
 
@@ -1052,7 +1076,7 @@ jacg_method_throw
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 46. jacg_mybatis_ms_column MyBatis的Entity与数据库字段名信息（使用MySQL）
+# 47. jacg_mybatis_ms_column MyBatis的Entity与数据库字段名信息（使用MySQL）
 
 - 表名前缀
 
@@ -1074,7 +1098,7 @@ MyBatis的Entity与数据库字段名信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 47. jacg_mybatis_ms_entity MyBatis的Entity与Mapper、表名（使用MySQL）
+# 48. jacg_mybatis_ms_entity MyBatis的Entity与Mapper、表名（使用MySQL）
 
 - 表名前缀
 
@@ -1095,7 +1119,7 @@ MyBatis的Entity与Mapper、表名（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 48. jacg_mybatis_ms_formated_sql MyBatis XML的sql、Mapper相关信息（使用MySQL）
+# 49. jacg_mybatis_ms_formated_sql MyBatis XML的sql、Mapper相关信息（使用MySQL）
 
 - 表名前缀
 
@@ -1120,7 +1144,7 @@ MyBatis XML的sql、Mapper相关信息（使用MySQL）
 |result_map_id|VARCHAR|100|XML的resultMap ID|
 |result_map_hash|VARCHAR|32|XML对应的resultMap内容hash+字节数|
 
-# 49. jacg_mybatis_ms_get_set_db 使用MyBatis时get/set方法所关联的数据库信息（使用MySQL）
+# 50. jacg_mybatis_ms_get_set_db 使用MyBatis时get/set方法所关联的数据库信息（使用MySQL）
 
 - 表名前缀
 
@@ -1142,7 +1166,7 @@ jacg_mybatis_ms_get_set_db
 |column_name|VARCHAR|200|数据库字段名（MyBatis XML中可能使用函数，长度需要长一些）|
 |column_relate_desc|VARCHAR|10|MyBatis字段与Java代码字段关联方式描述，参考 MyBatisColumnRelateDescEnum 枚举类|
 
-# 50. jacg_mybatis_ms_select_column MyBatis的XML中select的字段信息（使用MySQL）
+# 51. jacg_mybatis_ms_select_column MyBatis的XML中select的字段信息（使用MySQL）
 
 - 表名前缀
 
@@ -1164,7 +1188,7 @@ MyBatis的XML中select的字段信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 51. jacg_mybatis_ms_set_column MyBatis的XML中update set子句的字段信息（使用MySQL）
+# 52. jacg_mybatis_ms_set_column MyBatis的XML中update set子句的字段信息（使用MySQL）
 
 - 表名前缀
 
@@ -1188,7 +1212,7 @@ MyBatis的XML中update set子句的字段信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 52. jacg_mybatis_ms_table MyBatis Mapper方法操作的数据库表信息（使用MySQL）
+# 53. jacg_mybatis_ms_table MyBatis Mapper方法操作的数据库表信息（使用MySQL）
 
 - 表名前缀
 
@@ -1210,7 +1234,7 @@ MyBatis Mapper方法操作的数据库表信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 53. jacg_mybatis_ms_where_column MyBatis的XML中where子句的字段信息（使用MySQL）
+# 54. jacg_mybatis_ms_where_column MyBatis的XML中where子句的字段信息（使用MySQL）
 
 - 表名前缀
 
@@ -1236,7 +1260,7 @@ MyBatis的XML中where子句的字段信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 54. jacg_mybatis_ms_write_table MyBatis Mapper方法写的数据库表信息（使用MySQL）
+# 55. jacg_mybatis_ms_write_table MyBatis Mapper方法写的数据库表信息（使用MySQL）
 
 - 表名前缀
 
@@ -1257,7 +1281,7 @@ MyBatis Mapper方法写的数据库表信息（使用MySQL）
 |xml_file_name|VARCHAR|255|MyBatis XML文件名|
 |xml_file_path|VARCHAR|500|MyBatis XML文件路径|
 
-# 55. jacg_package_info 包名信息表
+# 56. jacg_package_info 包名信息表
 
 - 表名前缀
 
@@ -1275,7 +1299,7 @@ jacg_package_info
 |jar_num|INT|10|类所在的jar文件序号|
 |jar_file_name|VARCHAR|255|jar文件名|
 
-# 56. jacg_parsed_custom_data 解析jar文件时获取的自定义数据表
+# 57. jacg_parsed_custom_data 解析jar文件时获取的自定义数据表
 
 - 表名前缀
 
@@ -1292,7 +1316,7 @@ jacg_parsed_custom_data
 |data_key|VARCHAR|300|数据的key，格式没有限制|
 |data_value|TEXT|65535|数据内容，格式没有限制|
 
-# 57. jacg_properties_conf properties文件配置内容表
+# 58. jacg_properties_conf properties文件配置内容表
 
 - 表名前缀
 
@@ -1310,7 +1334,7 @@ properties文件配置内容表
 |properties_file_name|VARCHAR|255|properties配置文件名|
 |properties_value|TEXT|65535|properties配置内容|
 
-# 58. jacg_set_method_assign_info dto的set方法被调用时的赋值信息
+# 59. jacg_set_method_assign_info dto的set方法被调用时的赋值信息
 
 - 表名前缀
 
@@ -1340,7 +1364,7 @@ dto的set方法被调用时的赋值信息
 |assign_info|TEXT|65535|set方法被调用时的赋值信息|
 |equivalent_conversion|TINYINT|3|是否属于等值转换前的数据，1:是，0:否|
 
-# 59. jacg_set_method dto的set方法及字段
+# 60. jacg_set_method dto的set方法及字段
 
 - 表名前缀
 
@@ -1365,7 +1389,7 @@ dto的set方法及字段
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 60. jacg_sf_field_method_call static、final字段初始化方法信息表（含枚举）
+# 61. jacg_sf_field_method_call static、final字段初始化方法信息表（含枚举）
 
 - 表名前缀
 
@@ -1388,7 +1412,7 @@ static、final字段初始化方法信息表（含枚举）
 |callee_class_name|VARCHAR|300|初始化方法被调类名|
 |callee_method_name|VARCHAR|200|初始化方法被调用方法名|
 
-# 61. jacg_spring_aop_advice_affected_method Spring AOP advice影响的方法
+# 62. jacg_spring_aop_advice_affected_method Spring AOP advice影响的方法
 
 - 表名前缀
 
@@ -1418,7 +1442,7 @@ Spring AOP advice影响的方法
 |affected_method_return_type|VARCHAR|255|影响的方法的返回类型|
 |affected_method_hash|VARCHAR|32|影响的方法hash+字节数|
 
-# 62. jacg_spring_aop_advice_around Spring AOP advice的Around信息
+# 63. jacg_spring_aop_advice_around Spring AOP advice的Around信息
 
 - 表名前缀
 
@@ -1436,7 +1460,7 @@ Spring AOP advice的Around信息
 |advice_method_hash|VARCHAR|32|advice方法hash+字节数|
 |proceed_call_id|INT|10|调用ProceedingJoinPoint.proceed()方法调用序号，从1开始|
 
-# 63. jacg_spring_aop_advice Spring AOP advice信息
+# 64. jacg_spring_aop_advice Spring AOP advice信息
 
 - 表名前缀
 
@@ -1462,7 +1486,7 @@ Spring AOP advice信息
 |aspect_class_name|VARCHAR|300|对应aspect的类名|
 |define_xml_path|VARCHAR|255|在XML中定义时对应的文件路径|
 
-# 64. jacg_spring_aop_aspect Spring AOP aspect信息
+# 65. jacg_spring_aop_aspect Spring AOP aspect信息
 
 - 表名前缀
 
@@ -1482,7 +1506,7 @@ Spring AOP aspect信息
 |class_name|VARCHAR|300|类名|
 |define_xml_path|VARCHAR|255|在XML中定义时对应的文件路径|
 
-# 65. jacg_spring_aop_pointcut Spring AOP pointcut信息
+# 66. jacg_spring_aop_pointcut Spring AOP pointcut信息
 
 - 表名前缀
 
@@ -1501,7 +1525,7 @@ Spring AOP pointcut信息
 |full_method|TEXT|65535|在Java代码中定义时所在的完整方法|
 |define_xml_path|TEXT|65535|在XML中定义时对应的文件路径|
 
-# 66. jacg_spring_bean Spring Bean信息表
+# 67. jacg_spring_bean Spring Bean信息表
 
 - 表名前缀
 
@@ -1523,7 +1547,7 @@ Spring Bean信息表
 |annotation_class_name|VARCHAR|300|在Java代码中定义时对应的注解类名|
 |define_class_name_xml_path|VARCHAR|255|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-# 67. jacg_spring_controller Spring Controller信息表
+# 68. jacg_spring_controller Spring Controller信息表
 
 - 表名前缀
 
@@ -1549,7 +1573,29 @@ Spring Controller信息表
 |full_method|TEXT|65535|完整方法（类名+方法名+参数）|
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 
-# 68. jacg_spring_scan_package Spring的包扫描路径
+# 69. jacg_spring_di_field Spring依赖注入字段信息表
+
+- 表名前缀
+
+jacg_spring_di_field
+
+- 注释
+
+Spring依赖注入字段信息表
+
+|字段名|字段类型|字段大小|字段注释|
+|---|---|---|---|
+|record_id|INT|10|记录id，从1开始|
+|class_name|VARCHAR|300|完整类名|
+|simple_class_name|VARCHAR|300|唯一类名|
+|field_type|VARCHAR|300|字段声明类型（接口类型）|
+|simple_field_type|VARCHAR|300|唯一字段声明类型|
+|field_name|VARCHAR|255|字段名|
+|bean_type|VARCHAR|300|Spring Bean实际类型|
+|simple_bean_type|VARCHAR|300|唯一Bean类型|
+|same_type|INT|10|字段声明类型与Spring Bean实际注入类型是否相同，0:不同，1:相同|
+
+# 70. jacg_spring_scan_package Spring的包扫描路径
 
 - 表名前缀
 
@@ -1567,7 +1613,7 @@ Spring的包扫描路径
 |scan_package|VARCHAR|255|包扫描路径|
 |define_class_name_xml_path|VARCHAR|255|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-# 69. jacg_spring_task Spring定时任务信息表
+# 71. jacg_spring_task Spring定时任务信息表
 
 - 表名前缀
 
@@ -1589,7 +1635,7 @@ Spring定时任务信息表
 |return_type|VARCHAR|255|方法返回类型，包含数组标志|
 |define_class_name_xml_path|VARCHAR|255|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-# 70. jacg_xml_conf XML文件配置内容表
+# 72. jacg_xml_conf XML文件配置内容表
 
 - 表名前缀
 

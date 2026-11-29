@@ -2,39 +2,143 @@
 
 ## 1.1. 使用 java-callgraph2 的配置参数
 
+### 1.1.1. 使用的不区分顺序的其他配置参数
+
+未使用
+
+### 1.1.2. 使用的区分顺序的其他配置参数
+
+#### 1.1.2.1. _javacg2_config/jar_dir.properties
+
+- 配置文件枚举类名与常量名
+
+JavaCG2OtherConfigFileUseListEnum.OCFULE_JAR_DIR
+
+- 参数说明
+
+```
+(作用) 指定需要解析的jar、war、jmod文件路径，或保存class、jar、war、jmod文件的目录路径（每行代表一条记录，支持多行）
+(格式) 路径中的分隔符支持使用/或\，目录最后指定或不指定分隔符均可
+(示例) build/
+(示例) build/test.jar
+(示例) D:/test/build/test.jar
+(示例) jdk-21.0.4+7/jmods/java.base.jmod
+```
+
+- 当前使用参数值
+
+```
+build/test.jar
+```
+
+### 1.1.3. 使用的表达式配置参数
+
 未使用
 
 ## 1.2. 使用 java-all-call-graph 的配置参数
 
 以下为各配置参数文件有使用的配置参数
 
-### 1.2.1. _jacg_config/config.properties
+### 1.2.1. _jacg_config/compat.properties
 
-#### 1.2.1.1. app.name
+#### 1.2.1.1. compat.baseline.dir
 
 - 参数说明
 
 ```
-当前应用的调用关系写入数据库里的表名后缀
-使用 H2 数据库时，固定为“jacg”
-不能使用-作为分隔符，可使用_
+升级前全量发布包根目录（直接含 jar，或按 compat.package.jar.relative.paths 配置 jar 目录）
+配置后对缺失类附加“升级前是否存在”判断：旧包有、新包无 → 升级删除；旧包也无 → 历史遗留
+空值表示不启用基线比对；默认空
 ```
 
 |描述|内容|
 |---|---|
 |参数类型|String|
-|参数值是否必填|是|
-|当前使用参数值|jacg|
-|参数默认值|jacg|
-|参数枚举名|CKE_APP_NAME|
+|参数值是否必填|否|
+|当前使用参数值||
+|参数默认值||
+|参数枚举名|CKE_COMPAT_BASELINE_DIR|
 
-#### 1.2.1.2. db.insert.batch.size
+#### 1.2.1.2. compat.nodb.mode
 
 - 参数说明
 
 ```
-批量写入数据库时每次插入的数量
+无主库模式
+nodb=类级/方法级均使用内存索引，并保留解析产物（默认）
+nodb-no-retain=同上，但不保留解析产物（methodLevelDb 固定查询不可用）
+db=方法级写完整主库（可用任意SQL），类级使用 class-only H2
 ```
+
+|描述|内容|
+|---|---|
+|参数类型|String|
+|参数值是否必填|否|
+|当前使用参数值|nodb|
+|参数默认值|nodb|
+|参数枚举名|CKE_COMPAT_NODB_MODE|
+
+#### 1.2.1.3. compat.output.excel
+
+- 参数说明
+
+```
+兼容性检查结果的文本文件是否同时转换为Excel文件
+自动化调用/MCP场景通常只需要Markdown/文本结果；关闭后可省去每个非空结果文件的转换耗时
+默认开启（与旧版行为一致）
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|否|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CKE_COMPAT_OUTPUT_EXCEL|
+
+#### 1.2.1.4. compat.trace.depth.limit
+
+- 参数说明
+
+```
+兼容性检查场景：类级依赖链向上追溯与 focused 可达性判定的深度上限，小于等于0代表不限制
+默认20
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Integer|
+|参数值是否必填|否|
+|当前使用参数值|20|
+|参数默认值|20|
+|参数枚举名|CKE_COMPAT_TRACE_DEPTH_LIMIT|
+
+### 1.2.2. _jacg_config/config.properties
+
+#### 1.2.2.1. app.name
+
+- 参数说明
+
+```
+当前应用的调用关系写入数据库里的表名后缀
+留空时使用固定表名 jacg_关键字（无后缀，便于跨项目复用与AI查询）
+非空时表名形如 jacg_关键字_app.name（用于多项目共享同一数据库时区分表名）
+不能包含字符-，可使用_
+```
+
+|描述|内容|
+|---|---|
+|参数类型|String|
+|参数值是否必填|否|
+|当前使用参数值||
+|参数默认值||
+|参数枚举名|CKE_APP_NAME|
+
+#### 1.2.2.2. db.insert.batch.size
+
+- 参数说明
+
+批量写入数据库时每次插入的数量
 
 |描述|内容|
 |---|---|
@@ -44,13 +148,11 @@
 |参数默认值|1000|
 |参数枚举名|CKE_DB_INSERT_BATCH_SIZE|
 
-#### 1.2.1.3. el.debug.mode
+#### 1.2.2.3. el.debug.mode
 
 - 参数说明
 
-```
 是否开启表达式执行调试模式，若开启会在应用日志中输出表达式执行时的详细信息
-```
 
 |描述|内容|
 |---|---|
@@ -60,13 +162,11 @@
 |参数默认值|false|
 |参数枚举名|CKE_EL_DEBUG_MODE|
 
-#### 1.2.1.4. el.ignore.data.max.line.num
+#### 1.2.2.4. el.ignore.data.max.line.num
 
 - 参数说明
 
-```
 EL表达式忽略数据文件的最大行数，默认10万行
-```
 
 |描述|内容|
 |---|---|
@@ -76,7 +176,7 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|100000|
 |参数枚举名|CKE_EL_IGNORE_DATA_MAX_LINE_NUM|
 
-#### 1.2.1.5. output.dir.flag
+#### 1.2.2.5. output.dir.flag
 
 - 参数说明
 
@@ -94,13 +194,13 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_DIR_FLAG|
 
-#### 1.2.1.6. output.dir.name
+#### 1.2.2.6. output.dir.name
 
 - 参数说明
 
 ```
 生成方法完整调用链文件的目录名
-非空时目录名使用当前参数值
+非空时优先使用本参数作为目录名，忽略 output.dir.flag
 默认为空，使用 output.dir.flag 参数说明的格式
 ```
 
@@ -112,7 +212,7 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_DIR_NAME|
 
-#### 1.2.1.7. output.root.path
+#### 1.2.2.7. output.root.path
 
 - 参数说明
 
@@ -129,13 +229,11 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值||
 |参数枚举名|CKE_OUTPUT_ROOT_PATH|
 
-#### 1.2.1.8. text.to.excel.width.px
+#### 1.2.2.8. text.to.excel.width.px
 
 - 参数说明
 
-```
 将生成的文本文件转换为 Excel 文件时的宽度像素
-```
 
 |描述|内容|
 |---|---|
@@ -145,7 +243,7 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|1920|
 |参数枚举名|CKE_TEXT_TO_EXCEL_WIDTH_PX|
 
-#### 1.2.1.9. thread.num
+#### 1.2.2.9. thread.num
 
 - 参数说明
 
@@ -162,9 +260,9 @@ EL表达式忽略数据文件的最大行数，默认10万行
 |参数默认值|20|
 |参数枚举名|CKE_THREAD_NUM|
 
-### 1.2.2. _jacg_config/config_db.properties
+### 1.2.3. _jacg_config/config_db.properties
 
-#### 1.2.2.1. db.driver.name
+#### 1.2.3.1. db.driver.name
 
 - 参数说明
 
@@ -182,7 +280,25 @@ PostgreSQL 使用 org.postgresql.Driver
 |参数默认值|com.mysql.cj.jdbc.Driver|
 |参数枚举名|CDKE_DB_DRIVER_NAME|
 
-#### 1.2.2.2. db.h2.file.path
+#### 1.2.3.2. db.h2.compact
+
+- 参数说明
+
+```
+使用H2数据库时，写库完毕数据库关闭后是否在后台线程异步执行文件收缩（SHUTDOWN COMPACT）
+H2写入过程产生的空闲页不会即时回收，大批量写库后文件体积可达实际数据数倍（实测收缩后-87%），异步收缩不增加写库耗时
+仅对执行过写操作、非只读、文件大于阈值的H2文件库生效
+```
+
+|描述|内容|
+|---|---|
+|参数类型|Boolean|
+|参数值是否必填|是|
+|当前使用参数值|true|
+|参数默认值|true|
+|参数枚举名|CDKE_DB_H2_COMPACT|
+
+#### 1.2.3.3. db.h2.file.path
 
 - 参数说明
 
@@ -203,13 +319,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|./build/jacg_h2db|
 |参数枚举名|CDKE_DB_H2_FILE_PATH|
 
-#### 1.2.2.3. db.password
+#### 1.2.3.4. db.password
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），密码
-```
 
 |描述|内容|
 |---|---|
@@ -219,13 +333,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_PASSWORD|
 
-#### 1.2.2.4. db.table.suffix
+#### 1.2.3.5. db.table.suffix
 
 - 参数说明
 
-```
 数据库表后缀，默认使用空不需要指定
-```
 
 |描述|内容|
 |---|---|
@@ -235,7 +347,7 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_TABLE_SUFFIX|
 
-#### 1.2.2.5. db.url
+#### 1.2.3.6. db.url
 
 - 参数说明
 
@@ -254,13 +366,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|jdbc:mysql://x.x.x.x:3306/database?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true|
 |参数枚举名|CDKE_DB_URL|
 
-#### 1.2.2.6. db.use.h2
+#### 1.2.3.7. db.use.h2
 
 - 参数说明
 
-```
 是否使用H2数据库，true: 使用，false: 不使用
-```
 
 |描述|内容|
 |---|---|
@@ -270,13 +380,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|true|
 |参数枚举名|CDKE_DB_USE_H2|
 
-#### 1.2.2.7. db.username
+#### 1.2.3.8. db.username
 
 - 参数说明
 
-```
 数据库配置（仅当使用非H2数据库时需要指定），用户名
-```
 
 |描述|内容|
 |---|---|
@@ -286,13 +394,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值||
 |参数枚举名|CDKE_DB_USERNAME|
 
-#### 1.2.2.8. slow.query.row.num
+#### 1.2.3.9. slow.query.row.num
 
 - 参数说明
 
-```
 数据库慢查询监控，查询结果数量阈值，查询结果数量大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -302,13 +408,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|5000|
 |参数枚举名|CDKE_SLOW_QUERY_ROW_NUM|
 
-#### 1.2.2.9. slow.query.switch
+#### 1.2.3.10. slow.query.switch
 
 - 参数说明
 
-```
 数据库慢查询监控开关，若开启，会在应用日志中打印慢查询相关信息，可搜索“出现慢查询”
-```
 
 |描述|内容|
 |---|---|
@@ -318,13 +422,11 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|true|
 |参数枚举名|CDKE_SLOW_QUERY_SWITCH|
 
-#### 1.2.2.10. slow.query.time
+#### 1.2.3.11. slow.query.time
 
 - 参数说明
 
-```
 数据库慢查询监控，时间阈值，单位为毫秒，查询耗时大于该值时记录慢查询日志
-```
 
 |描述|内容|
 |---|---|
@@ -334,13 +436,13 @@ H2数据库文件路径（仅当使用H2数据库时需要指定），后缀“.
 |参数默认值|200|
 |参数枚举名|CDKE_SLOW_QUERY_TIME|
 
-### 1.2.3. 使用的不区分顺序的其他配置参数
+### 1.2.4. 使用的不区分顺序的其他配置参数
 
 未使用
 
-### 1.2.4. 使用的区分顺序的其他配置参数
+### 1.2.5. 使用的区分顺序的其他配置参数
 
-#### 1.2.4.1. _jacg_jar_compatibility/other_h2_db_path.properties
+#### 1.2.5.1. _jacg_jar_compatibility/other_h2_db_path.properties
 
 - 配置文件枚举类名与常量名
 
@@ -348,28 +450,23 @@ OtherConfigFileUseListEnum.OCFULE_COMPATIBILITY_OTHER_H2_DB_PATH
 
 - 参数说明
 
+```
 (作用) 指定检查Jar兼容性时使用的其他H2数据库文件路径
-
 (内容) 指定通过 RunnerWriteDbCompatibilityMode 类生成的H2数据库文件，包含JDK等jar文件中的类、方法信息等
-
 (顺序) JDK的jar文件解析生成的H2数据库文件在最后指定
-
 (示例) build/jacg_h2db_tomcat_compatibility_mode.mv.db
-
 (示例) build/jacg_h2db_jdk_compatibility_mode.mv.db
-
 (示例) D:/jacg_h2db_jdk_compatibility_mode.mv.db
-
-(示例) D:/test/build/jar-diff-version-2
+```
 
 - 当前使用参数值
 
 ```
 ```
 
-### 1.2.5. 使用的表达式配置参数
+### 1.2.6. 使用的表达式配置参数
 
-#### 1.2.5.1. _jacg_jar_compatibility/compatibility_check_ignore_class_reference.av
+#### 1.2.6.1. _jacg_jar_compatibility/compatibility_check_ignore_class_reference.av
 
 - 配置文件枚举类名与常量名
 
@@ -393,6 +490,31 @@ ElConfigEnum.ECE_COMPATIBILITY_CHECK_IGNORE_CLASS_REFERENCE
 - 当前使用参数值
 
 ```
+```
 
+#### 1.2.6.2. _jacg_jar_compatibility/compatibility_check_focus_class_reference.av
+
+- 配置文件枚举类名与常量名
+
+ElConfigEnum.ECE_COMPATIBILITY_CHECK_FOCUS_CLASS_REFERENCE
+
+- 参数说明
+
+指定Jar兼容性检查时的关注范围表达式，引用方/被引用方任一命中即纳入（优先级P2），未命中则过滤；未配置表达式时代表全部关注
+
+- 允许使用的变量
+
+|变量名称|变量类型|变量描述|变量值示例|
+|---|---|---|---|
+|er_class_name|String|调用方完整类名|a.b.Class1|
+|er_package_name|String|调用方完整包名<br>不会以.结束|a.b|
+|er_simple_class_name|String|调用方简单类名|Class1|
+|ee_class_name|String|被调用方完整类名|a.b.Class1|
+|ee_package_name|String|被调用方完整包名<br>不会以.结束|a.b|
+|ee_simple_class_name|String|被调用方简单类名|Class1|
+
+- 当前使用参数值
+
+```
 ```
 
